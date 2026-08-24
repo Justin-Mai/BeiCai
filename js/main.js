@@ -174,7 +174,7 @@ window.handleAppBack = function handleAppBack() {
             }
         }
 
-        const closeBtn = topModal.querySelector('.icon-btn, .dialog-btn-cancel, #closeModalBtn, #closeAssetModal, #closeProfileModal, #closeCropModal, #closeExchangeRateModal, #closeExportFormatModal, #closeImportModeModal, #closeDashangModal, #closeAiGuideModal, #closeLedgerModal, #cancelLedgerEdit, #cancelMigrate');
+        const closeBtn = topModal.querySelector('.icon-btn, .dialog-btn-cancel, #closeModalBtn, #closeAssetModal, #closeProfileModal, #closeCropModal, #closeExchangeRateModal, #closeExportFormatModal, #closeImportModeModal, #closeDashangModal, #closeAiGuideModal, #closeLedgerModal, #cancelLedgerEdit, #cancelMigrate, #closeCategoryRemarkModal');
         if (closeBtn) {
             closeBtn.click();
         } else {

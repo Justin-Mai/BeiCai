@@ -24,7 +24,19 @@ export function initCharts() {
             if (trendChart) trendChart.resize();
         });
         initToggleEvents();
+        initRemarkModalEvents();
         chartsEventsBound = true;
+    }
+}
+
+function initRemarkModalEvents() {
+    const modal = document.getElementById('categoryRemarkModal');
+    const closeBtn = document.getElementById('closeCategoryRemarkModal');
+    if (closeBtn && modal) {
+        closeBtn.onclick = () => modal.classList.remove('active');
+        modal.onclick = (e) => {
+            if (e.target === modal) modal.classList.remove('active');
+        };
     }
 }
 
@@ -452,7 +464,7 @@ export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
                 const iconName = (catInfo && catInfo.icon) || (txMatch && txMatch.icon) || 'ellipsis-horizontal-outline';
                 
                 return `
-                    <div class="ranking-item">
+                    <div class="ranking-item" data-category="${encodeURIComponent(item.name)}" data-amount="${item.value}">
                         <div class="ranking-icon">
                             <ion-icon name="${iconName}"></ion-icon>
                         </div>
@@ -472,6 +484,15 @@ export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
                 `;
             }).join('');
             rankingContainer.innerHTML = listHtml;
+
+            // 绑定排行榜点击事件，打开分类备注汇总
+            rankingContainer.querySelectorAll('.ranking-item').forEach(itemEl => {
+                itemEl.onclick = () => {
+                    const catName = decodeURIComponent(itemEl.getAttribute('data-category') || '');
+                    const catAmount = itemEl.getAttribute('data-amount') || '0.00';
+                    openCategoryRemarkBreakdown(catName, currentRankingType, catAmount, filteredTx);
+                };
+            });
         }
     }
 
@@ -530,4 +551,68 @@ export function initTimeframeSelector(onTimeframeChange) {
             if(onTimeframeChange) onTimeframeChange(tf);
         });
     });
+}
+
+/**
+ * 打开分类备注汇总弹窗
+ */
+function openCategoryRemarkBreakdown(categoryName, categoryType, categoryAmount, filteredTx) {
+    const modal = document.getElementById('categoryRemarkModal');
+    const nameEl = document.getElementById('remarkModalCategoryName');
+    const amountEl = document.getElementById('remarkModalCategoryAmount');
+    const listEl = document.getElementById('remarkSummaryList');
+
+    if (!modal || !nameEl || !amountEl || !listEl) return;
+
+    // 筛选当前分类在当前统计周期内的所有交易
+    const categoryTxs = (filteredTx || []).filter(t => t.type === categoryType && t.title === categoryName);
+
+    // 聚合备注
+    const remarkMap = {};
+    let totalAmt = 0;
+
+    categoryTxs.forEach(t => {
+        const amt = parseFloat(t.amount) || 0;
+        totalAmt += amt;
+        // 兼容读取 note（系统主字段）或 remark
+        const rawNote = (t.note !== undefined && t.note !== null) ? String(t.note).trim() : ((t.remark !== undefined && t.remark !== null) ? String(t.remark).trim() : '');
+        // 如果备注为空或纯空格，则直接显示该分类的名字
+        const remarkKey = rawNote ? rawNote : categoryName;
+        remarkMap[remarkKey] = (remarkMap[remarkKey] || 0) + amt;
+    });
+
+    const totalDisplay = categoryAmount ? parseFloat(categoryAmount).toFixed(2) : totalAmt.toFixed(2);
+    nameEl.textContent = categoryName;
+    amountEl.textContent = `¥${totalDisplay}`;
+
+    // 转换为列表并按金额降序排序
+    const remarkList = Object.keys(remarkMap).map(name => ({
+        name,
+        amount: remarkMap[name]
+    })).sort((a, b) => b.amount - a.amount);
+
+    if (remarkList.length === 0) {
+        listEl.innerHTML = '<div class="empty-state" style="padding: 30px 0;">暂无数据</div>';
+    } else {
+        const baseTotal = totalAmt > 0 ? totalAmt : (parseFloat(categoryAmount) || 1);
+        listEl.innerHTML = remarkList.map(item => {
+            const percent = baseTotal > 0 ? ((item.amount / baseTotal) * 100).toFixed(1) : '0.0';
+            return `
+                <div class="remark-summary-item">
+                    <div class="remark-summary-top-row">
+                        <span class="remark-summary-name" title="${item.name}">${item.name}</span>
+                        <div class="remark-summary-amount-box">
+                            <span class="remark-summary-amount">${item.amount.toFixed(2)}</span>
+                            <span class="remark-summary-percent">${percent}%</span>
+                        </div>
+                    </div>
+                    <div class="progress-bar-bg">
+                        <div class="progress-bar-fill" style="width: ${percent}%; background: ${categoryType === 'expense' ? '#111' : '#8e8e93'}"></div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    modal.classList.add('active');
 }

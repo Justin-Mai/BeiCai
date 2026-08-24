@@ -596,6 +596,24 @@
             </div>
         </div>
 
+        <!-- 分类备注汇总弹窗 -->
+        <div id="categoryRemarkModal" class="modal-overlay" style="display: flex; align-items: flex-end; justify-content: center;">
+            <div class="modal-content" style="width: 100%; max-width: 500px; max-height: 80vh; border-radius: 16px 16px 0 0; padding: 0; overflow: hidden; display: flex; flex-direction: column;">
+                <div class="modal-header" style="padding: 16px 20px; border-bottom: 1.5px solid #eee; display: flex; align-items: center; justify-content: space-between;">
+                    <div style="display: flex; align-items: baseline; gap: 8px;">
+                        <span class="modal-title" id="remarkModalCategoryName" style="font-size: 17px; font-weight: 700; color: #000;">分类名称</span>
+                        <span id="remarkModalCategoryAmount" style="font-size: 16px; font-weight: 700; color: #111;">¥0.00</span>
+                    </div>
+                    <button class="icon-btn" id="closeCategoryRemarkModal">
+                        <ion-icon name="close-outline"></ion-icon>
+                    </button>
+                </div>
+                <div class="remark-summary-list" id="remarkSummaryList">
+                    <!-- 备注汇总列表将通过 JS 动态生成 -->
+                </div>
+            </div>
+        </div>
+
         <!-- 账本编辑弹窗 -->
         <div id="ledgerEditModal" class="modal-overlay" style="display: flex; align-items: center; justify-content: center;">
             <div class="dialog-box" style="width: 85%; max-width: 340px; padding: 24px 20px 16px;">
