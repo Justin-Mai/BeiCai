@@ -751,6 +751,7 @@ export function openModalForNew(prefill) {
 
 export function openModalForEdit(tx) {
     editingId = tx.id;
+    keypadDateValue = tx.date;
     keypadController.setAmount(tx.amount.toString());
     currentType = tx.type;
     currentCategory = tx.title;

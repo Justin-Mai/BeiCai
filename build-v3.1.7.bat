@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 
 echo ==========================================
-echo      BeiCai v3.1.6 APK Build Script
+echo      BeiCai v3.1.7 APK Build Script
 echo ==========================================
 echo.
 
@@ -115,7 +115,7 @@ if %ERRORLEVEL% neq 0 (
     set "APK_REL_PATH=app\build\outputs\apk\debug\app-debug.apk"
 } else (
     set "APK_REL_PATH=app\build\outputs\apk\release\app-release.apk"
-)
+}
 
 REM --------------------------------------------------------
 REM Step 5: Export APK
@@ -125,10 +125,10 @@ echo [5/5] Copying APK to root directory...
 cd /d "%~dp0"
 
 if exist "android\!APK_REL_PATH!" (
-    copy /Y "android\!APK_REL_PATH!" "beicai-apk-v3.1.6.apk"
+    copy /Y "android\!APK_REL_PATH!" "beicai-apk-v3.1.7.apk"
     echo.
     echo ==========================================
-    echo [SUCCESS] Built successfully: beicai-apk-v3.1.6.apk
+    echo [SUCCESS] Built successfully: beicai-apk-v3.1.7.apk
     echo ==========================================
 ) else (
     echo [ERROR] APK file not found at android\!APK_REL_PATH!
