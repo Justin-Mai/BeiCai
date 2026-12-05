@@ -10,7 +10,7 @@ function escapeHtml(str) {
 /**
  * 资产类型预设配置（黑白配色，使用品牌图标）
  */
-const ASSET_PRESETS = {
+export const ASSET_PRESETS = {
     bank: [
         { name: '招商银行', icon: 'card-outline' },
         { name: '工商银行', icon: 'business-outline' },
@@ -54,7 +54,7 @@ const ASSET_PRESETS = {
     ],
 };
 
-const ASSET_TYPE_ICONS = {
+export const ASSET_TYPE_ICONS = {
     'cash': 'wallet-outline',
     'bank': 'card-outline',
     'virtual': 'phone-portrait-outline',

@@ -13,6 +13,37 @@ import {
 import { showAlert, showConfirm } from './dialog.js';
 import { initAvatarCrop } from './avatar-crop.js';
 import { getCategories } from './categories.js';
+import { ASSET_PRESETS, ASSET_TYPE_ICONS } from './assets.js';
+
+const EXPORT_ASSET_TYPE_LABELS = {
+    'cash': '资金账户',
+    'bank': '银行卡',
+    'virtual': '虚拟账户',
+    'credit': '负债',
+    'investment': '投资理财',
+    'foreign_exchange': '跨境资产'
+};
+
+function resolveAssetTypeByLabel(label) {
+    const str = String(label || '').trim();
+    for (const [key, val] of Object.entries(EXPORT_ASSET_TYPE_LABELS)) {
+        if (str === val || str === key) return key;
+    }
+    if (str.includes('资金') || str.includes('现金') || str.includes('零钱')) return 'cash';
+    if (str.includes('银行')) return 'bank';
+    if (str.includes('虚拟') || str.includes('支付') || str.includes('微信')) return 'virtual';
+    if (str.includes('负债') || str.includes('信用') || str.includes('花呗')) return 'credit';
+    if (str.includes('投资') || str.includes('理财')) return 'investment';
+    if (str.includes('外汇') || str.includes('跨境') || str.includes('港美股')) return 'foreign_exchange';
+    return 'bank';
+}
+
+function resolveAssetIcon(type, name) {
+    const presets = ASSET_PRESETS[type] || [];
+    const matched = presets.find(p => p.name === name);
+    if (matched) return matched.icon;
+    return ASSET_TYPE_ICONS[type] || 'card-outline';
+}
 
 function isImageDataUrl(str) {
     return str && str.startsWith('data:image');
@@ -152,6 +183,32 @@ function buildExportRows(bookId = null, includeBookColumn = false) {
         });
 }
 
+/** 构建资产账户导出行 */
+function buildAssetExportRows() {
+    return loadAccounts().map(acc => ({
+        '资产名称': acc.name || '',
+        '资产类型': EXPORT_ASSET_TYPE_LABELS[acc.type] || acc.type || '银行卡',
+        '当前余额': Number((parseFloat(acc.balance) || 0).toFixed(2)),
+        '币种': acc.currency || 'CNY'
+    }));
+}
+
+/** 构建余额调整记录导出行 */
+function buildAdjustmentExportRows() {
+    const txs = loadAllTransactions(null, true);
+    const accNameMap = buildAccountNameMap();
+    return txs
+        .filter(t => t.isAdjustment)
+        .map(t => ({
+            '日期': t.date,
+            '类型': t.type === 'income' ? '调增' : '调减',
+            '标题': t.title || '余额调整',
+            '金额': parseFloat(t.amount) || 0,
+            '账户': t.accountId ? (accNameMap[t.accountId] || '') : '',
+            '备注': t.note || ''
+        }));
+}
+
 /** 生成文件名日期后缀 */
 function getDateStr() {
     return new Date().toISOString().slice(0, 10).replace(/-/g, "");
@@ -241,6 +298,25 @@ async function exportAsExcel(scope = 'current') {
         : [{ wch: 12 }, { wch: 6 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 20 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, '记账明细');
+
+    // 同步导出资产账户工作表
+    const assetRows = buildAssetExportRows();
+    const assetHeaders = ['资产名称', '资产类型', '当前余额', '币种'];
+    const assetAoa = [assetHeaders, ...assetRows.map(r => assetHeaders.map(h => r[h]))];
+    const assetWs = XLSX.utils.aoa_to_sheet(assetAoa);
+    assetWs['!cols'] = [{ wch: 16 }, { wch: 12 }, { wch: 14 }, { wch: 8 }];
+    XLSX.utils.book_append_sheet(wb, assetWs, '资产账户');
+
+    // 若存在余额调整记录，导出到独立工作表以保持完整还原
+    const adjRows = buildAdjustmentExportRows();
+    if (adjRows.length > 0) {
+        const adjHeaders = ['日期', '类型', '标题', '金额', '账户', '备注'];
+        const adjAoa = [adjHeaders, ...adjRows.map(r => adjHeaders.map(h => r[h]))];
+        const adjWs = XLSX.utils.aoa_to_sheet(adjAoa);
+        adjWs['!cols'] = [{ wch: 12 }, { wch: 8 }, { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 24 }];
+        XLSX.utils.book_append_sheet(wb, adjWs, '余额调整记录');
+    }
+
     const fileName = `beicai_backup_${getDateStr()}.xlsx`;
 
     try {
@@ -404,8 +480,8 @@ async function applyImportData(mode) {
             }
         }
 
-        // 调用 store 的批量导入
-        importAllData(data, mode);
+        // 调用 store 的批量导入并等待落盘
+        await importAllData(data, mode);
     } catch (e) {
         await showAlert('导入出错：' + e.message, '导入失败');
         return;
@@ -414,7 +490,11 @@ async function applyImportData(mode) {
     refreshMineData();
     window.dispatchEvent(new CustomEvent('data-imported'));
     const count = data.count || (data.transactions || []).length;
-    const merged = mode === 'merge' ? `（合并${count}条记录）` : '';
+    const accCount = (data.accounts || []).length;
+    const summaryParts = [];
+    if (count > 0) summaryParts.push(`${count}条记录`);
+    if (accCount > 0) summaryParts.push(`${accCount}个资产`);
+    const merged = mode === 'merge' && summaryParts.length > 0 ? `（合并${summaryParts.join('、')}）` : '';
 
     // 导入后检查存储健康
     const health = checkStorageHealth();
@@ -428,7 +508,12 @@ function parseJsonData(text) {
     text = text.trim();
     const data = JSON.parse(text);
     if (!data.transactions || !data.accounts) return null;
-    return { ...data, count: data.transactions.length, skipped: 0 };
+    return {
+        ...data,
+        count: data.transactions.length,
+        accountCount: data.accounts.length,
+        skipped: 0
+    };
 }
 
 // ============ CSV 行解析（处理引号包裹的字段） ============
@@ -464,12 +549,82 @@ function parseCsvLine(line) {
     return result;
 }
 
+// ============ 解析 Excel 资产账户 Sheet ============
+function parseAssetSheetRows(rows) {
+    if (!rows || rows.length === 0) return { accounts: [], nameIdMap: {} };
+    const accs = [];
+    const nameIdMap = {};
+    const timeBase = Date.now();
+
+    rows.forEach((row, idx) => {
+        const name = String(row['资产名称'] || row['名称'] || row['name'] || '').trim();
+        if (!name) return;
+        const typeLabel = row['资产类型'] || row['类型'] || row['type'] || '银行卡';
+        const type = resolveAssetTypeByLabel(typeLabel);
+        const rawBal = String(row['当前余额'] ?? row['余额'] ?? row['balance'] ?? '0').replace(/[¥￥,\s]/g, '');
+        let balance = parseFloat(rawBal);
+        if (isNaN(balance)) balance = 0;
+        const currency = String(row['币种'] || row['currency'] || 'CNY').trim().toUpperCase() || 'CNY';
+
+        const id = `acc_${timeBase}_${idx}`;
+        accs.push({
+            id,
+            name,
+            type,
+            balance,
+            currency,
+            icon: resolveAssetIcon(type, name),
+            color: '#333333'
+        });
+        nameIdMap[name] = id;
+    });
+
+    return { accounts: accs, nameIdMap };
+}
+
+// ============ 解析 Excel 余额调整记录 Sheet ============
+function parseAdjustmentSheetRows(rows, accIdMap) {
+    if (!rows || rows.length === 0) return [];
+    const adjTxs = [];
+    const timeBase = Date.now() + 50000;
+    const defaultBookId = getActiveBookId() || 'book_default';
+
+    rows.forEach((row, idx) => {
+        const date = String(row['日期'] || row['date'] || '').trim().replace(/\//g, '-');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+        const typeStr = String(row['类型'] || row['type'] || '');
+        const type = (typeStr.includes('调增') || typeStr.includes('收入') || typeStr.toLowerCase() === 'income') ? 'income' : 'expense';
+        const title = String(row['标题'] || row['分类'] || '余额调整').trim();
+        const rawAmt = String(row['金额'] || row['amount'] || '0').replace(/[¥￥,\s]/g, '');
+        const numAmt = Math.abs(parseFloat(rawAmt)) || 0;
+        const accName = String(row['账户'] || row['account'] || '').trim();
+        const note = String(row['备注'] || row['note'] || '');
+
+        adjTxs.push({
+            id: timeBase + idx,
+            type,
+            title,
+            icon: title.includes('手动') ? 'construct-outline' : 'swap-vertical-outline',
+            amount: numAmt.toFixed(2),
+            date,
+            note,
+            accountId: accName && accIdMap[accName] ? accIdMap[accName] : null,
+            bookId: defaultBookId,
+            isAdjustment: true
+        });
+    });
+
+    return adjTxs;
+}
+
 // ============ 解析 Excel/CSV 行数据 ============
-function parseTabularRows(rows) {
-    if (!rows || rows.length === 0) return null;
+function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
+    if (!rows || rows.length === 0) {
+        return allowEmpty ? { transactions: [], count: 0, skipped: 0, ledgers: [] } : null;
+    }
 
     const catMap = buildCategoryMap();
-    const accIdMap = buildAccountIdMap();
+    const accIdMap = { ...buildAccountIdMap(), ...extraAccIdMap };
 
     // 构建账本名称到ID的映射
     const ledgerNameMap = {};
@@ -539,7 +694,9 @@ function parseTabularRows(rows) {
         txs.push(tx);
     });
 
-    if (txs.length === 0) return null;
+    if (txs.length === 0) {
+        return allowEmpty ? { transactions: [], count: 0, skipped, ledgers: [] } : null;
+    }
 
     // 收集交易所属的账本列表
     const distinctBookIds = [...new Set(txs.map(t => t.bookId).filter(Boolean))];
@@ -681,8 +838,9 @@ function setupMineEvents() {
                             if (!parsed) { await showAlert('导入文件格式不正确，缺少关键数据节点。'); return; }
                             pendingImportData = parsed;
                             const count = parsed.count || 0;
+                            const accCount = parsed.accountCount || 0;
                             document.querySelector('#importModeModal .dialog-title').textContent =
-                                `解析到 ${count} 条记录，选择导入方式`;
+                                `解析到 ${count} 条记录、${accCount} 个资产，选择导入方式`;
                             importModeModal.classList.add('active');
                         } catch (err) { await showAlert('解析出错：' + err.message, '导入失败'); }
                     };
@@ -692,13 +850,36 @@ function setupMineEvents() {
                     reader.onload = async (event) => {
                         try {
                             const wb = XLSX.read(new Uint8Array(event.target.result), { type: 'array' });
-                            const ws = wb.Sheets[wb.SheetNames[0]];
-                            const rows = XLSX.utils.sheet_to_json(ws);
-                            const parsed = parseTabularRows(rows);
-                            if (!parsed) { await showAlert('未能解析出有效交易记录，请检查文件格式。'); return; }
-                            pendingImportData = parsed;
-                            let title = `解析到 ${parsed.count} 条记录`;
-                            if (parsed.skipped > 0) title += `，跳过${parsed.skipped}条异常`;
+                            const assetSheet = wb.Sheets['资产账户'];
+                            const assetRows = assetSheet ? XLSX.utils.sheet_to_json(assetSheet) : [];
+                            const { accounts: parsedAccounts, nameIdMap: parsedAccIdMap } = parseAssetSheetRows(assetRows);
+
+                            const ws = wb.Sheets['记账明细'] || wb.Sheets[wb.SheetNames[0]];
+                            const rows = ws ? XLSX.utils.sheet_to_json(ws) : [];
+                            const parsed = parseTabularRows(rows, parsedAccIdMap, parsedAccounts.length > 0);
+
+                            const adjSheet = wb.Sheets['余额调整记录'];
+                            const adjRows = adjSheet ? XLSX.utils.sheet_to_json(adjSheet) : [];
+                            const combinedAccIdMap = { ...buildAccountIdMap(), ...parsedAccIdMap };
+                            const parsedAdjs = parseAdjustmentSheetRows(adjRows, combinedAccIdMap);
+
+                            if (!parsed && parsedAccounts.length === 0 && parsedAdjs.length === 0) {
+                                await showAlert('未能解析出有效记录或资产数据，请检查文件格式。');
+                                return;
+                            }
+
+                            const finalData = parsed || { transactions: [], count: 0, skipped: 0, ledgers: [] };
+                            if (parsedAdjs.length > 0) {
+                                finalData.transactions = [...finalData.transactions, ...parsedAdjs];
+                            }
+                            if (parsedAccounts.length > 0) {
+                                finalData.accounts = parsedAccounts;
+                            }
+
+                            pendingImportData = finalData;
+                            let title = `解析到 ${finalData.count} 条记录`;
+                            if (parsedAccounts.length > 0) title += `、${parsedAccounts.length} 个资产`;
+                            if (finalData.skipped > 0) title += `，跳过${finalData.skipped}条异常`;
                             document.querySelector('#importModeModal .dialog-title').textContent = title + '，选择导入方式';
                             importModeModal.classList.add('active');
                         } catch (err) { await showAlert('解析出错：' + err.message, '导入失败'); }

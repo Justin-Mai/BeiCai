@@ -921,8 +921,10 @@ export function saveCustomCategories(cats) {
  * 批量导入数据（覆盖或合并模式）
  * @param {Object} data - { transactions, accounts, ledgers, exchangeRates, installDate }
  * @param {'overwrite'|'merge'} mode
+ * @returns {Promise<void>}
  */
-export function importAllData(data, mode) {
+export async function importAllData(data, mode) {
+    const writes = [];
     if (mode === 'overwrite') {
         if (data.transactions) {
             // 智能覆盖：只删除匹配账本的交易，保留未匹配账本的交易
@@ -930,11 +932,11 @@ export function importAllData(data, mode) {
             flatTransactions = flatTransactions.filter(t => !importedBookIds.has(t.bookId));
             flatTransactions.push(...data.transactions);
             sortTransactions();
-            persistAll(STORES.TRANSACTIONS, flatTransactions);
+            writes.push(persistAll(STORES.TRANSACTIONS, flatTransactions));
         }
         if (data.accounts) {
             accounts = data.accounts;
-            persistAll(STORES.ACCOUNTS, accounts);
+            writes.push(persistAll(STORES.ACCOUNTS, accounts));
         }
         if (data.ledgers) {
             // 智能覆盖：更新匹配账本，新增未匹配账本，保留已有但未导入的账本
@@ -946,30 +948,66 @@ export function importAllData(data, mode) {
                     ledgers.push(newLedger);
                 }
             });
-            persistAll(STORES.LEDGERS, ledgers);
+            writes.push(persistAll(STORES.LEDGERS, ledgers));
         }
         if (data.exchangeRates) {
             settingsCache[EXCHANGE_RATES_KEY] = data.exchangeRates;
-            persistKV(EXCHANGE_RATES_KEY, data.exchangeRates);
+            writes.push(persistKV(EXCHANGE_RATES_KEY, data.exchangeRates));
         }
         if (data.installDate) {
             settingsCache[INSTALL_DATE_KEY] = data.installDate;
-            persistKV(INSTALL_DATE_KEY, data.installDate);
+            writes.push(persistKV(INSTALL_DATE_KEY, data.installDate));
         }
     } else {
-        // 合并模式：全部追加，不去重
+        // 合并模式：交易追加，账户按 id 或 名称+类型 去重合并
+        const accountIdRemap = {};
+        if (data.accounts && data.accounts.length > 0) {
+            const changedAccs = [];
+            data.accounts.forEach(impAcc => {
+                const existIdx = accounts.findIndex(a =>
+                    a.id === impAcc.id || (a.name === impAcc.name && a.type === impAcc.type)
+                );
+                if (existIdx !== -1) {
+                    const targetId = accounts[existIdx].id;
+                    if (impAcc.id && impAcc.id !== targetId) {
+                        accountIdRemap[impAcc.id] = targetId;
+                    }
+                    accounts[existIdx] = { ...accounts[existIdx], ...impAcc, id: targetId };
+                    changedAccs.push(accounts[existIdx]);
+                } else {
+                    accounts.push(impAcc);
+                    changedAccs.push(impAcc);
+                }
+            });
+            if (changedAccs.length > 0) {
+                if (useIndexedDB) {
+                    writes.push(trackWrite(
+                        dbBatchPut(STORES.ACCOUNTS, changedAccs).catch(e => {
+                            console.error('[store] 合并账户写入失败:', e);
+                        })
+                    ));
+                } else {
+                    syncStoreToLocalStorage(STORES.ACCOUNTS);
+                }
+            }
+        }
         if (data.transactions && data.transactions.length > 0) {
+            data.transactions.forEach(tx => {
+                if (tx.accountId && accountIdRemap[tx.accountId]) {
+                    tx.accountId = accountIdRemap[tx.accountId];
+                }
+            });
             flatTransactions.push(...data.transactions);
             sortTransactions();
-            dbBatchPut(STORES.TRANSACTIONS, data.transactions).catch(e => {
-                console.error('[store] 合并交易写入失败:', e);
-            });
-        }
-        if (data.accounts && data.accounts.length > 0) {
-            accounts.push(...data.accounts);
-            dbBatchPut(STORES.ACCOUNTS, data.accounts).catch(e => {
-                console.error('[store] 合并账户写入失败:', e);
-            });
+            if (useIndexedDB) {
+                writes.push(trackWrite(
+                    dbBatchPut(STORES.TRANSACTIONS, data.transactions).catch(e => {
+                        console.error('[store] 合并交易写入失败:', e);
+                    })
+                ));
+            } else {
+                syncStoreToLocalStorage(STORES.TRANSACTIONS);
+            }
         }
         if (data.ledgers && data.ledgers.length > 0) {
             // 账本按 id 去重（避免重复创建同名账本）
@@ -977,18 +1015,24 @@ export function importAllData(data, mode) {
             const newLeds = data.ledgers.filter(l => !existingIds.has(l.id));
             ledgers.push(...newLeds);
             if (newLeds.length > 0) {
-                dbBatchPut(STORES.LEDGERS, newLeds).catch(e => {
-                    console.error('[store] 合并账本写入失败:', e);
-                });
+                if (useIndexedDB) {
+                    writes.push(trackWrite(
+                        dbBatchPut(STORES.LEDGERS, newLeds).catch(e => {
+                            console.error('[store] 合并账本写入失败:', e);
+                        })
+                    ));
+                } else {
+                    syncStoreToLocalStorage(STORES.LEDGERS);
+                }
             }
         }
         if (data.exchangeRates) {
             settingsCache[EXCHANGE_RATES_KEY] = { ...getExchangeRates(), ...data.exchangeRates };
-            persistKV(EXCHANGE_RATES_KEY, settingsCache[EXCHANGE_RATES_KEY]);
+            writes.push(persistKV(EXCHANGE_RATES_KEY, settingsCache[EXCHANGE_RATES_KEY]));
         }
         if (data.installDate) {
             settingsCache[INSTALL_DATE_KEY] = data.installDate;
-            persistKV(INSTALL_DATE_KEY, data.installDate);
+            writes.push(persistKV(INSTALL_DATE_KEY, data.installDate));
         }
     }
 
@@ -998,4 +1042,6 @@ export function importAllData(data, mode) {
     safeSetItem(LEDGERS_KEY, JSON.stringify(ledgers));
     safeSetItem(EXCHANGE_RATES_KEY, JSON.stringify(settingsCache[EXCHANGE_RATES_KEY]));
     safeSetItem(INSTALL_DATE_KEY, settingsCache[INSTALL_DATE_KEY] || '');
+
+    await Promise.allSettled(writes);
 }
