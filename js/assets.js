@@ -1,5 +1,6 @@
 import { loadAccounts, getAssetsSummary, loadTransactions, saveAccount, deleteAccount, saveTransaction } from './store.js';
 import { showAlert, showConfirm, showPrompt } from './dialog.js';
+import { openMonthPicker } from './date-picker.js';
 
 function escapeHtml(str) {
     if (!str) return '';
@@ -73,6 +74,31 @@ const ASSET_TYPE_LABELS = {
 
 let selectedPreset = null;
 let assetEventsBound = false;
+let currentAssetDetailId = null;
+let currentAssetDetailMonth = null; // 'YYYY-MM' 或 'all'
+
+function getCurrentYearMonth() {
+    const today = new Date();
+    const yyyy = today.getFullYear();
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    return `${yyyy}-${mm}`;
+}
+
+function formatAssetMonthLabel(monthVal) {
+    if (monthVal === 'all') return '全部';
+    if (monthVal && /^\d{4}-\d{2}$/.test(monthVal)) {
+        const [y, m] = monthVal.split('-');
+        return `${y}年${m}月`;
+    }
+    return formatAssetMonthLabel(getCurrentYearMonth());
+}
+
+function updateAssetMonthDisplay() {
+    const monthEl = document.getElementById('assetDetailMonth');
+    if (monthEl) {
+        monthEl.textContent = formatAssetMonthLabel(currentAssetDetailMonth);
+    }
+}
 
 /**
  * 渲染资产页面
@@ -173,6 +199,24 @@ function setupAssetEventListeners() {
     if (closeBtn) {
         closeBtn.onclick = () => {
             document.getElementById('assetDetailsPage').classList.add('hidden');
+        };
+    }
+
+    const assetMonthSelector = document.getElementById('assetMonthSelector');
+    if (assetMonthSelector) {
+        assetMonthSelector.onclick = () => {
+            if (!currentAssetDetailId) return;
+            const initialMonth = (currentAssetDetailMonth && currentAssetDetailMonth !== 'all')
+                ? currentAssetDetailMonth
+                : getCurrentYearMonth();
+            openMonthPicker(initialMonth, (selected) => {
+                currentAssetDetailMonth = selected;
+                updateAssetMonthDisplay();
+                const transactionListContainer = document.getElementById('assetTransactionList');
+                if (transactionListContainer) {
+                    renderAssetTransactions(currentAssetDetailId, transactionListContainer, currentAssetDetailMonth);
+                }
+            }, { allowAll: true });
         };
     }
 
@@ -427,6 +471,8 @@ async function handleSaveAsset() {
     const assetId = editingAssetId || 'acc_' + Date.now();
 
     // 余额调整逻辑
+    const writePromises = [];
+    let adjustedMonth = null;
     if (editingAssetId) {
         const accounts = loadAccounts();
         const oldAsset = accounts.find(a => a.id === editingAssetId);
@@ -436,6 +482,7 @@ async function handleSaveAsset() {
             const yyyy = today.getFullYear();
             const mm = String(today.getMonth() + 1).padStart(2, '0');
             const dd = String(today.getDate()).padStart(2, '0');
+            adjustedMonth = `${yyyy}-${mm}`;
 
             const adjustmentTx = {
                 id: Date.now(),
@@ -448,7 +495,7 @@ async function handleSaveAsset() {
                 accountId: assetId,
                 isAdjustment: true
             };
-            saveTransaction(adjustmentTx);
+            writePromises.push(saveTransaction(adjustmentTx));
         }
     }
 
@@ -462,12 +509,17 @@ async function handleSaveAsset() {
         color
     };
 
-    saveAccount(newAcc);
+    writePromises.push(saveAccount(newAcc));
+    await Promise.all(writePromises);
+
     closeModal('assetModal');
     renderAssets();
 
     if (!document.getElementById('assetDetailsPage').classList.contains('hidden')) {
-        openAssetDetails(newAcc.id);
+        if (adjustedMonth && currentAssetDetailMonth !== 'all') {
+            currentAssetDetailMonth = adjustedMonth;
+        }
+        openAssetDetails(newAcc.id, true);
     }
 }
 
@@ -475,7 +527,7 @@ function closeModal(id) {
     document.getElementById(id).classList.remove('active');
 }
 
-function openAssetDetails(assetId) {
+function openAssetDetails(assetId, preserveMonth = false) {
     const accounts = loadAccounts();
     const asset = accounts.find(a => a.id === assetId);
     if (!asset) return;
@@ -485,6 +537,12 @@ function openAssetDetails(assetId) {
     const transactionListContainer = document.getElementById('assetTransactionList');
 
     if (!overlay || !cardContainer) return;
+
+    if (!preserveMonth || currentAssetDetailId !== assetId || !currentAssetDetailMonth) {
+        currentAssetDetailMonth = getCurrentYearMonth();
+    }
+    currentAssetDetailId = assetId;
+    updateAssetMonthDisplay();
 
     const types = {
         'cash': '现金',
@@ -504,7 +562,7 @@ function openAssetDetails(assetId) {
     `;
 
     setupDetailActionListeners(assetId);
-    renderAssetTransactions(assetId, transactionListContainer);
+    renderAssetTransactions(assetId, transactionListContainer, currentAssetDetailMonth);
     overlay.classList.remove('hidden');
 }
 
@@ -533,9 +591,9 @@ function setupDetailActionListeners(assetId) {
 
             if (trimmedName !== asset.name) {
                 asset.name = trimmedName;
-                saveAccount(asset);
+                await saveAccount(asset);
                 renderAssets();
-                openAssetDetails(assetId);
+                openAssetDetails(assetId, true);
             }
         };
     }
@@ -596,30 +654,38 @@ function setupDetailActionListeners(assetId) {
                     accountId: assetId,
                     isAdjustment: true
                 };
-                saveTransaction(tx);
 
                 asset.balance = newBalance;
-                saveAccount(asset);
+                await Promise.all([
+                    saveTransaction(tx),
+                    saveAccount(asset)
+                ]);
+
+                if (currentAssetDetailMonth !== 'all') {
+                    currentAssetDetailMonth = `${yyyy}-${mm}`;
+                }
 
                 renderAssets();
-                openAssetDetails(assetId);
+                openAssetDetails(assetId, true);
             }
         };
     }
 }
 
-function renderAssetTransactions(assetId, container) {
-    const { groupedData } = loadTransactions(null, assetId);
+function renderAssetTransactions(assetId, container, selectedMonth = null) {
+    const queryMonth = selectedMonth || getCurrentYearMonth();
+    const { groupedData } = loadTransactions(queryMonth, assetId);
 
     if (groupedData.length === 0) {
-        container.innerHTML = '<div style="text-align:center; padding: 40px; color: var(--text-secondary); font-size: 13px;">暂无该账户的历史记录</div>';
+        const emptyMsg = queryMonth === 'all' ? '暂无该账户的历史记录' : '该月份暂无收支或余额调整记录';
+        container.innerHTML = `<div style="text-align:center; padding: 40px; color: var(--text-secondary); font-size: 13px;">${emptyMsg}</div>`;
         return;
     }
 
     container.innerHTML = groupedData.map(group => `
         <div class="day-group">
             <div class="day-header" style="background: transparent;">
-                <div>${group.date.substring(5)} ${group.day}</div>
+                <div>${queryMonth === 'all' ? group.date : group.date.substring(5)} ${group.day}</div>
             </div>
             ${group.transactions.map(t => `
                 <div class="transaction-item no-border">

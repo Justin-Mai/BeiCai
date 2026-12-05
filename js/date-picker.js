@@ -14,13 +14,22 @@ function ensureDialogContainer() {
 
 /**
  * 打开月份选择器
- * @param {string} currentMonth - 当前月份 YYYY-MM
- * @param {Function} onConfirm - 确认回调，参数为 YYYY-MM
+ * @param {string} currentMonth - 当前月份 YYYY-MM（或 'all'）
+ * @param {Function} onConfirm - 确认回调，参数为 YYYY-MM 或 'all'
+ * @param {{ allowAll?: boolean }} [options={}] - 可选配置
  */
-export function openMonthPicker(currentMonth, onConfirm) {
+export function openMonthPicker(currentMonth, onConfirm, options = {}) {
     const container = ensureDialogContainer();
+    const { allowAll = false } = options;
 
-    let [year, month] = currentMonth.split('-').map(Number);
+    let year, month;
+    if (currentMonth && /^\d{4}-\d{2}$/.test(currentMonth)) {
+        [year, month] = currentMonth.split('-').map(Number);
+    } else {
+        const today = new Date();
+        year = today.getFullYear();
+        month = today.getMonth() + 1;
+    }
 
     const monthLabels = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
 
@@ -29,6 +38,12 @@ export function openMonthPicker(currentMonth, onConfirm) {
         const isActive = (i + 1) === month;
         return `<div class="picker-month-item ${isActive ? 'active' : ''}" data-month="${i + 1}">${m}月</div>`;
     }).join('');
+
+    const allBtnHtml = allowAll
+        ? `<div style="margin-top: 10px; text-align: center;">
+               <button class="dialog-btn dialog-btn-cancel" id="pickerMonthAll" style="flex:none;padding:6px 18px;font-size:13px;">查看全部</button>
+           </div>`
+        : '';
 
     container.innerHTML = `
         <div class="dialog-overlay active">
@@ -39,6 +54,7 @@ export function openMonthPicker(currentMonth, onConfirm) {
                     <button class="picker-year-btn" id="pickerYearNext"><ion-icon name="chevron-forward-outline"></ion-icon></button>
                 </div>
                 <div class="picker-month-grid" id="pickerMonthGrid">${monthHtml}</div>
+                ${allBtnHtml}
                 <div class="dialog-actions" style="margin-top: 16px;">
                     <button class="dialog-btn dialog-btn-cancel" id="pickerMonthCancel">取消</button>
                     <button class="dialog-btn dialog-btn-primary" id="pickerMonthOk">确定</button>
@@ -68,6 +84,17 @@ export function openMonthPicker(currentMonth, onConfirm) {
             updateActiveMonth();
         };
     });
+
+    // 查看全部
+    if (allowAll) {
+        const allBtn = document.getElementById('pickerMonthAll');
+        if (allBtn) {
+            allBtn.onclick = () => {
+                container.innerHTML = '';
+                if (onConfirm) onConfirm('all');
+            };
+        }
+    }
 
     // 取消
     document.getElementById('pickerMonthCancel').onclick = () => {
