@@ -1,4 +1,4 @@
-import { initStore, loadTransactions, loadAllTransactions, saveTransaction, deleteTransaction, findTransaction, migrateLedgerData, getActiveBookId, isFgServiceDisabled, isAiEnabled } from './store.js';
+import { initStore, loadTransactions, loadAllTransactions, saveTransaction, deleteTransaction, findTransaction, migrateLedgerData, getActiveBookId, isFgServiceDisabled, isAiEnabled, flushPendingWrites } from './store.js';
 import {
     renderCategoryGrids,
     renderTransactions,
@@ -202,9 +202,10 @@ window.handleAppBack = function handleAppBack() {
 function setupBackButtonHandler() {
     if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
         try {
-            window.Capacitor.Plugins.App.addListener('backButton', () => {
+            window.Capacitor.Plugins.App.addListener('backButton', async () => {
                 const shouldExit = window.handleAppBack();
                 if (shouldExit) {
+                    await flushPendingWrites();
                     if (window.Capacitor.Plugins.App.exitApp) {
                         window.Capacitor.Plugins.App.exitApp();
                     } else if (window.Capacitor.Plugins.App.minimizeApp) {

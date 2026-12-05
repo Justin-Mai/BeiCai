@@ -31,48 +31,106 @@ let ledgers = [];
 let settingsCache = {}; // KV 存储的内存缓存
 let initialized = false;
 let useIndexedDB = false;
+const pendingWrites = new Set();
 
 // ==================== 异步持久化辅助 ====================
 
 /**
- * 异步持久化到 IndexedDB（fire-and-forget）
- * 不阻塞调用方，失败仅打印日志
+ * 追踪在途 IndexedDB 写入 Promise，供退出前 flush 使用
+ */
+function trackWrite(promise) {
+    pendingWrites.add(promise);
+    promise.finally(() => pendingWrites.delete(promise));
+    return promise;
+}
+
+/**
+ * 等待所有在途持久化写入落盘
+ * @returns {Promise<void>}
+ */
+export async function flushPendingWrites() {
+    if (pendingWrites.size === 0) return;
+    await Promise.allSettled([...pendingWrites]);
+}
+
+/**
+ * localStorage 回退模式下将指定集合同步写入 localStorage
+ */
+function syncStoreToLocalStorage(storeName) {
+    if (storeName === STORES.TRANSACTIONS) {
+        safeSetItem(STORAGE_KEY, JSON.stringify(flatTransactions));
+    } else if (storeName === STORES.ACCOUNTS) {
+        safeSetItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+    } else if (storeName === STORES.LEDGERS) {
+        safeSetItem(LEDGERS_KEY, JSON.stringify(ledgers));
+    }
+}
+
+/**
+ * 异步持久化到 IndexedDB（返回 Promise 供关键路径 await，未 await 时不阻塞调用方）
+ * 回退模式下自动写入 localStorage
  */
 function persistToDB(storeName, value) {
-    if (!useIndexedDB) return;
-    dbPut(storeName, value).catch(e => {
-        console.error(`[store] IndexedDB 写入失败 (${storeName}):`, e);
-    });
+    if (!useIndexedDB) {
+        syncStoreToLocalStorage(storeName);
+        return Promise.resolve();
+    }
+    return trackWrite(
+        dbPut(storeName, value).catch(e => {
+            console.error(`[store] IndexedDB 写入失败 (${storeName}):`, e);
+        })
+    );
 }
 
 /**
  * 异步持久化 KV 数据
  */
 function persistKV(key, value) {
-    if (!useIndexedDB) return;
-    dbPutKV(key, value).catch(e => {
-        console.error(`[store] IndexedDB KV 写入失败 (${key}):`, e);
-    });
+    if (!useIndexedDB) {
+        if (typeof value === 'string') {
+            safeSetItem(key, value);
+        } else if (typeof value === 'boolean') {
+            safeSetItem(key, value ? 'true' : 'false');
+        } else {
+            safeSetItem(key, JSON.stringify(value));
+        }
+        return Promise.resolve();
+    }
+    return trackWrite(
+        dbPutKV(key, value).catch(e => {
+            console.error(`[store] IndexedDB KV 写入失败 (${key}):`, e);
+        })
+    );
 }
 
 /**
  * 异步删除 KV 数据
  */
 function persistDeleteKV(key) {
-    if (!useIndexedDB) return;
-    dbDeleteKV(key).catch(e => {
-        console.error(`[store] IndexedDB KV 删除失败 (${key}):`, e);
-    });
+    if (!useIndexedDB) {
+        try { localStorage.removeItem(key); } catch (e) {}
+        return Promise.resolve();
+    }
+    return trackWrite(
+        dbDeleteKV(key).catch(e => {
+            console.error(`[store] IndexedDB KV 删除失败 (${key}):`, e);
+        })
+    );
 }
 
 /**
  * 批量持久化整个 Object Store
  */
 function persistAll(storeName, data) {
-    if (!useIndexedDB) return;
-    dbClearAndBatchPut(storeName, data).catch(e => {
-        console.error(`[store] IndexedDB 批量写入失败 (${storeName}):`, e);
-    });
+    if (!useIndexedDB) {
+        syncStoreToLocalStorage(storeName);
+        return Promise.resolve();
+    }
+    return trackWrite(
+        dbClearAndBatchPut(storeName, data).catch(e => {
+            console.error(`[store] IndexedDB 批量写入失败 (${storeName}):`, e);
+        })
+    );
 }
 
 // ==================== 初始化 ====================
@@ -316,7 +374,8 @@ export function loadTransactions(currentSelectedMonth, filterAccountId = null, f
     let monthIncome = 0;
     let monthExpense = 0;
 
-    // 兜底当前月份
+    // 兜底当前月份（传入 'all' 表示不按月份过滤，返回全部历史记录）
+    const isAllMonths = currentSelectedMonth === 'all';
     if (!currentSelectedMonth) {
         const today = new Date();
         const yyyy = today.getFullYear();
@@ -334,8 +393,8 @@ export function loadTransactions(currentSelectedMonth, filterAccountId = null, f
         // 如果没有明确指定账户，说明是在总账明细页，此时过滤掉"余额调整"记录，使其不影响主页明细
         if (!filterAccountId && t.isAdjustment) return;
 
-        // 过滤月份 (如果提供了月份)
-        if (currentSelectedMonth && !t.date.startsWith(currentSelectedMonth)) return;
+        // 过滤月份 (如果提供了月份且非 'all')
+        if (!isAllMonths && currentSelectedMonth && !t.date.startsWith(currentSelectedMonth)) return;
 
         if (!grouped[t.date]) {
             grouped[t.date] = {
@@ -403,7 +462,7 @@ export function saveTransaction(tx) {
         flatTransactions.push(tx);
     }
     sortTransactions();
-    persistToDB(STORES.TRANSACTIONS, tx);
+    return persistToDB(STORES.TRANSACTIONS, tx);
 }
 
 /**
@@ -411,7 +470,7 @@ export function saveTransaction(tx) {
  */
 export function deleteTransaction(id) {
     flatTransactions = flatTransactions.filter(t => t.id !== id);
-    persistDeleteDB(STORES.TRANSACTIONS, id);
+    return persistDeleteDB(STORES.TRANSACTIONS, id);
 }
 
 /**
@@ -430,11 +489,15 @@ export function deleteTransactionsByBookId(bookId) {
     const toDelete = flatTransactions.filter(t => t.bookId === bookId);
     flatTransactions = flatTransactions.filter(t => t.bookId !== bookId);
 
-    // 异步删除 IndexedDB 中的记录
+    // 异步删除 IndexedDB 中的记录（或回退同步 localStorage）
     if (useIndexedDB) {
-        Promise.all(toDelete.map(t => dbDelete(STORES.TRANSACTIONS, t.id))).catch(e => {
-            console.error('[store] 批量删除交易失败:', e);
-        });
+        trackWrite(
+            Promise.all(toDelete.map(t => dbDelete(STORES.TRANSACTIONS, t.id))).catch(e => {
+                console.error('[store] 批量删除交易失败:', e);
+            })
+        );
+    } else {
+        syncStoreToLocalStorage(STORES.TRANSACTIONS);
     }
 
     return flatTransactions.length;
@@ -444,10 +507,15 @@ export function deleteTransactionsByBookId(bookId) {
  * 异步删除 IndexedDB 中的单条记录
  */
 function persistDeleteDB(storeName, key) {
-    if (!useIndexedDB) return;
-    dbDelete(storeName, key).catch(e => {
-        console.error(`[store] IndexedDB 删除失败 (${storeName}):`, e);
-    });
+    if (!useIndexedDB) {
+        syncStoreToLocalStorage(storeName);
+        return Promise.resolve();
+    }
+    return trackWrite(
+        dbDelete(storeName, key).catch(e => {
+            console.error(`[store] IndexedDB 删除失败 (${storeName}):`, e);
+        })
+    );
 }
 
 // ==================== 账户管理 ====================
@@ -496,7 +564,7 @@ export function saveAccount(acc) {
     } else {
         accounts.push(acc);
     }
-    persistToDB(STORES.ACCOUNTS, acc);
+    return persistToDB(STORES.ACCOUNTS, acc);
 }
 
 /**
@@ -504,7 +572,7 @@ export function saveAccount(acc) {
  */
 export function deleteAccount(id) {
     accounts = accounts.filter(a => a.id !== id);
-    persistDeleteDB(STORES.ACCOUNTS, id);
+    return persistDeleteDB(STORES.ACCOUNTS, id);
 }
 
 // ==================== 统计 ====================

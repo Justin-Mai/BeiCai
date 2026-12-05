@@ -73,20 +73,61 @@ export function openDB() {
 
 /**
  * 通用事务执行器
+ * readwrite 事务等待 tx.oncomplete 确保数据真正落盘；
+ * 若数据库连接已关闭（如 WebView 切后台回收），自动重置并重试一次。
  * @param {string} storeName - Object Store 名称
  * @param {string} mode - 'readonly' | 'readwrite'
  * @param {(store: IDBObjectStore) => IDBRequest} action - 对 store 执行的操作
+ * @param {boolean} [retry=true] - 连接失效时是否重试
  * @returns {Promise<any>}
  */
-function executeTransaction(storeName, mode, action) {
+function executeTransaction(storeName, mode, action, retry = true) {
     return openDB().then(db => {
         return new Promise((resolve, reject) => {
-            const tx = db.transaction(storeName, mode);
+            let tx;
+            try {
+                tx = db.transaction(storeName, mode);
+            } catch (err) {
+                if (retry) {
+                    dbInstance = null;
+                    executeTransaction(storeName, mode, action, false).then(resolve, reject);
+                    return;
+                }
+                reject(err);
+                return;
+            }
+
             const store = tx.objectStore(storeName);
             const request = action(store);
+            let result;
+            let settled = false;
 
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
+            const safeReject = (err) => {
+                if (!settled) {
+                    settled = true;
+                    reject(err);
+                }
+            };
+
+            request.onsuccess = () => {
+                result = request.result;
+                if (mode !== 'readwrite' && !settled) {
+                    settled = true;
+                    resolve(result);
+                }
+            };
+            request.onerror = () => safeReject(request.error);
+
+            if (mode === 'readwrite') {
+                tx.oncomplete = () => {
+                    if (!settled) {
+                        settled = true;
+                        resolve(result);
+                    }
+                };
+            }
+            tx.onerror = () => safeReject(tx.error || new Error('IDBTransaction error'));
+            tx.onabort = () => safeReject(tx.error || new Error('IDBTransaction aborted'));
         });
     });
 }
@@ -154,18 +195,31 @@ export function dbDelete(storeName, key) {
  * 批量写入数据到指定 Object Store（单个事务）
  * @param {string} storeName
  * @param {Array<Object>} values
+ * @param {boolean} [retry=true]
  * @returns {Promise<void>}
  */
-export function dbBatchPut(storeName, values) {
+export function dbBatchPut(storeName, values, retry = true) {
     if (!values || values.length === 0) return Promise.resolve();
 
     return openDB().then(db => {
         return new Promise((resolve, reject) => {
-            const tx = db.transaction(storeName, 'readwrite');
+            let tx;
+            try {
+                tx = db.transaction(storeName, 'readwrite');
+            } catch (err) {
+                if (retry) {
+                    dbInstance = null;
+                    dbBatchPut(storeName, values, false).then(resolve, reject);
+                    return;
+                }
+                reject(err);
+                return;
+            }
             const store = tx.objectStore(storeName);
             values.forEach(v => store.put(v));
             tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
+            tx.onerror = () => reject(tx.error || new Error('IDBTransaction error'));
+            tx.onabort = () => reject(tx.error || new Error('IDBTransaction aborted'));
         });
     });
 }
@@ -183,21 +237,34 @@ export function dbClear(storeName) {
  * 原子性清空并批量写入（单个事务，消除 clear 和 put 之间的竞态窗口）
  * @param {string} storeName
  * @param {Array<Object>} values
+ * @param {boolean} [retry=true]
  * @returns {Promise<void>}
  */
-export function dbClearAndBatchPut(storeName, values) {
+export function dbClearAndBatchPut(storeName, values, retry = true) {
     if (!values || values.length === 0) {
         return dbClear(storeName);
     }
 
     return openDB().then(db => {
         return new Promise((resolve, reject) => {
-            const tx = db.transaction(storeName, 'readwrite');
+            let tx;
+            try {
+                tx = db.transaction(storeName, 'readwrite');
+            } catch (err) {
+                if (retry) {
+                    dbInstance = null;
+                    dbClearAndBatchPut(storeName, values, false).then(resolve, reject);
+                    return;
+                }
+                reject(err);
+                return;
+            }
             const store = tx.objectStore(storeName);
             store.clear();
             values.forEach(v => store.put(v));
             tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
+            tx.onerror = () => reject(tx.error || new Error('IDBTransaction error'));
+            tx.onabort = () => reject(tx.error || new Error('IDBTransaction aborted'));
         });
     });
 }
