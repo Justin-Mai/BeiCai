@@ -22,8 +22,8 @@ if (-not $env:JAVA_HOME) {
     } elseif (Test-Path "$env:LOCALAPPDATA\Programs\Android Studio\jbr") {
         $env:JAVA_HOME = "$env:LOCALAPPDATA\Programs\Android Studio\jbr"
     } else {
-        $jdkDirs = Get-Item "C:\Program Files\Java\jdk*" -ErrorAction SilentlyContinue
-        if ($jdkDirs) {
+        $jdkDirs = @(Get-Item "C:\Program Files\Eclipse Adoptium\jdk-21*" -ErrorAction SilentlyContinue) + @(Get-Item "C:\Program Files\Eclipse Adoptium\jdk*" -ErrorAction SilentlyContinue) + @(Get-Item "C:\Program Files\Java\jdk*" -ErrorAction SilentlyContinue)
+        if ($jdkDirs.Count -gt 0) {
             $env:JAVA_HOME = $jdkDirs[0].FullName
         }
     }
@@ -36,6 +36,17 @@ if (-not $env:JAVA_HOME) {
         pause
         exit 1
     }
+}
+
+if (-not $env:ANDROID_HOME -and (Test-Path "$env:LOCALAPPDATA\Android\Sdk")) {
+    $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+    $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+    Write-Host "[Check] Found Android SDK at: $env:ANDROID_HOME" -ForegroundColor Green
+}
+
+if (-not (Test-Path "android\local.properties") -and $env:ANDROID_HOME) {
+    $escapedSdk = $env:ANDROID_HOME.Replace('\', '\\')
+    Set-Content -Path "android\local.properties" -Value "sdk.dir=$escapedSdk" -Encoding ASCII
 }
 
 $env:PATH = "$env:JAVA_HOME\bin;" + $env:PATH
