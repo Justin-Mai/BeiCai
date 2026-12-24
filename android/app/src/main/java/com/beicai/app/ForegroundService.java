@@ -6,12 +6,14 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.view.View;
 import android.widget.RemoteViews;
 
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
 
 /**
  * 前台服务 - 用于在状态栏常驻通知，保持应用后台存活
@@ -46,7 +48,10 @@ public class ForegroundService extends Service {
         }
 
         Notification notification = buildNotification(title, content, showAi);
-        startForeground(NOTIFICATION_ID, notification);
+        int serviceType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            : 0;
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType);
 
         return START_STICKY;
     }
@@ -80,8 +85,12 @@ public class ForegroundService extends Service {
     }
 
     private Notification buildNotification(String title, String content, boolean showAi) {
-        // 点击通知主体打开应用
+        // 点击通知主体打开应用（判空兜底 MainActivity）
         Intent launchIntent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (launchIntent == null) {
+            launchIntent = new Intent(this, MainActivity.class);
+            launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        }
         PendingIntent pendingIntent = PendingIntent.getActivity(
             this, 0, launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE

@@ -84,24 +84,26 @@ public class FileExportPlugin extends Plugin {
 
                 Uri uri = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                 if (uri != null) {
-                    OutputStream os = getContext().getContentResolver().openOutputStream(uri);
-                    if (os != null) {
-                        os.write(bytes);
-                        os.flush();
-                        os.close();
-                        return true;
+                    try (OutputStream os = getContext().getContentResolver().openOutputStream(uri)) {
+                        if (os != null) {
+                            os.write(bytes);
+                            os.flush();
+                            return true;
+                        }
                     }
                 }
             } else {
                 // Android 9 及以下
                 File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "BeiCai");
-                if (!dir.exists()) dir.mkdirs();
+                if (!dir.exists() && !dir.mkdirs()) {
+                    return false;
+                }
                 File file = new File(dir, fileName);
-                FileOutputStream fos = new FileOutputStream(file);
-                fos.write(bytes);
-                fos.flush();
-                fos.close();
-                return true;
+                try (FileOutputStream fos = new FileOutputStream(file)) {
+                    fos.write(bytes);
+                    fos.flush();
+                    return true;
+                }
             }
         } catch (Exception e) {
             e.printStackTrace();

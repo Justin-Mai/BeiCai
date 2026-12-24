@@ -107,8 +107,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (typeof updateAiGuideSection === 'function') updateAiGuideSection();
     });
 
-    // 主动检查 SharedPreferences 中是否有待处理的自动记账结果（防止冷启动事件丢失）
-    checkPendingAutoBookResult();
+    // 标记前端就绪并主动检查 SharedPreferences 中待处理的自动记账结果或通知栏快捷动作
+    window.__beicaiReady = true;
+    await checkPendingAutoBookResult();
+    await checkPendingAction();
+
+    // 切后台/关闭页面前尽力落盘 IndexedDB 在途写入
+    window.flushBeforeExit = () => flushPendingWrites();
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            flushPendingWrites();
+        }
+    });
+    window.addEventListener('pagehide', () => {
+        flushPendingWrites();
+    });
 
     // 6. Initial Load
     refreshDataAndUI();
@@ -286,6 +299,24 @@ async function checkPendingAutoBookResult() {
         }
     } catch (e) {
         console.warn('检查待处理自动记账结果失败:', e);
+    }
+}
+
+/**
+ * 检查 SharedPreferences 中是否有待处理的简单动作（如冷启动点击通知栏"记一笔"）
+ */
+async function checkPendingAction() {
+    try {
+        if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AutoBook) {
+            const res = await window.Capacitor.Plugins.AutoBook.getPendingAction();
+            if (res && res.action === 'open-add-modal') {
+                openModalForNew();
+            } else if (res && res.action === 'auto-book-resumed') {
+                if (typeof updateAiGuideSection === 'function') updateAiGuideSection();
+            }
+        }
+    } catch (e) {
+        console.warn('检查待处理快捷动作失败:', e);
     }
 }
 
