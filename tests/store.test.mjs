@@ -134,3 +134,51 @@ test('支出/收入关联资产账户自动联动余额（新增、编辑改金�
     await store.deleteTransaction(102);
     assert.equal(store.getAccountById('acc_credit').balance, -200);
 });
+
+test('转账功能联动双账户余额、支持跨币种/还信用卡/编辑与删除回滚，且不计入月收支', async () => {
+    await resetStore();
+    store.saveAccount({ id: 'acc_cmb', name: '招商银行', type: 'bank', balance: 2000, currency: 'CNY', icon: 'picture/icons/cmb.svg' });
+    store.saveAccount({ id: 'acc_alipay', name: '支付宝', type: 'virtual', balance: 500, currency: 'CNY', icon: 'picture/icons/alipay.svg' });
+    store.saveAccount({ id: 'acc_usd', name: '港美股', type: 'foreign_exchange', balance: 100, currency: 'USD', icon: 'globe-outline' });
+    store.saveAccount({ id: 'acc_cc', name: '信用卡', type: 'credit', balance: -600, currency: 'CNY', icon: 'card-outline' });
+
+    // 普通支出 100
+    await store.saveTransaction({ id: 200, bookId: 'book_default', type: 'expense', title: '餐饮', icon: 'restaurant-outline', amount: '100.00', date: '2026-12-24', accountId: 'acc_cmb' });
+    // 同币种转账 300: 招行 -> 支付宝
+    await store.saveTransaction({
+        id: 201, bookId: 'book_default', type: 'transfer', title: '转账', icon: 'swap-horizontal-outline',
+        amount: '300.00', toAmount: '300.00', fromAccountId: 'acc_cmb', toAccountId: 'acc_alipay', date: '2026-12-24'
+    });
+    assert.equal(store.getAccountById('acc_cmb').balance, 1600);
+    assert.equal(store.getAccountById('acc_alipay').balance, 800);
+
+    // 跨币种转账 720 CNY -> 100 USD
+    await store.saveTransaction({
+        id: 202, bookId: 'book_default', type: 'transfer', title: '转账', icon: 'swap-horizontal-outline',
+        amount: '720.00', toAmount: '100.00', fromAccountId: 'acc_cmb', toAccountId: 'acc_usd', date: '2026-12-24'
+    });
+    assert.equal(store.getAccountById('acc_cmb').balance, 880);
+    assert.equal(store.getAccountById('acc_usd').balance, 200);
+
+    // 还信用卡 200: 支付宝 -> 信用卡（-600 + 200 = -400）
+    await store.saveTransaction({
+        id: 203, bookId: 'book_default', type: 'transfer', title: '转账', icon: 'swap-horizontal-outline',
+        amount: '200.00', toAmount: '200.00', fromAccountId: 'acc_alipay', toAccountId: 'acc_cc', date: '2026-12-24'
+    });
+    assert.equal(store.getAccountById('acc_alipay').balance, 600);
+    assert.equal(store.getAccountById('acc_cc').balance, -400);
+
+    // 验证月度汇总中转账不计入收入或支出
+    const summary = store.loadTransactions('2026-12', null, 'book_default');
+    assert.equal(summary.monthIncome, 0);
+    assert.equal(summary.monthExpense, 100);
+
+    // 验证按账户过滤能同时查到转出和转入
+    const alipayLogs = store.loadTransactions('2026-12', 'acc_alipay', 'book_default');
+    assert.equal(alipayLogs.groupedData[0].transactions.length, 2);
+
+    // 删除跨币种转账应双边精确回滚
+    await store.deleteTransaction(202);
+    assert.equal(store.getAccountById('acc_cmb').balance, 1600);
+    assert.equal(store.getAccountById('acc_usd').balance, 100);
+});

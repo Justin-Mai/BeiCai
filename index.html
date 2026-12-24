@@ -265,10 +265,11 @@
             <div class="modal-content">
                 <div class="modal-header" id="addModalHeader">
                     <button id="closeModalBtn" class="icon-btn"><ion-icon name="close-outline"></ion-icon></button>
-                    <!-- Type Selector (Income/Expense) -->
+                    <!-- Type Selector (Income/Expense/Transfer) -->
                     <div class="type-toggle" id="modalTypeToggle">
                         <button class="type-btn active" data-type="expense">支出</button>
                         <button class="type-btn" data-type="income">收入</button>
+                        <button class="type-btn" data-type="transfer">转账</button>
                     </div>
                     <!-- Empty div to balance flex space -->
                     <div style="width: 32px;"></div>
@@ -298,6 +299,30 @@
 
                     <!-- Step 2: Amount Input & Keypad (Hidden initially) -->
                     <div id="stepAmount" class="hidden">
+                        <!-- 转账账户选择栏（仅转账模式显示） -->
+                        <div id="transferAccountsBar" class="transfer-accounts-bar hidden">
+                            <div class="transfer-account-box" id="transferFromBox">
+                                <span class="transfer-role-label">转出账户</span>
+                                <div class="transfer-acc-main">
+                                    <span id="transferFromIcon" class="account-pill-icon"><ion-icon name="wallet-outline"></ion-icon></span>
+                                    <span id="transferFromName" class="transfer-acc-name">请选择</span>
+                                </div>
+                                <span id="transferFromBalance" class="transfer-acc-balance">--</span>
+                            </div>
+                            <button type="button" class="transfer-swap-btn" id="swapTransferAccountsBtn" title="互换账户">
+                                <ion-icon name="swap-horizontal-outline"></ion-icon>
+                            </button>
+                            <div class="transfer-account-box" id="transferToBox">
+                                <span class="transfer-role-label">转入账户</span>
+                                <div class="transfer-acc-main">
+                                    <span id="transferToIcon" class="account-pill-icon"><ion-icon name="card-outline"></ion-icon></span>
+                                    <span id="transferToName" class="transfer-acc-name">请选择</span>
+                                </div>
+                                <span id="transferToBalance" class="transfer-acc-balance">--</span>
+                            </div>
+                        </div>
+                        <div id="transferRateHint" class="transfer-rate-hint hidden"></div>
+
                         <div class="amount-display-container">
                             <div class="selected-cat-info" id="backToCatBtn" style="cursor: pointer;" title="点击重选分类">
                                 <div class="cat-icon small"><ion-icon id="selectedCatIcon"

@@ -384,8 +384,13 @@ export function loadTransactions(currentSelectedMonth, filterAccountId = null, f
         // 过滤账本
         if (filterBookId && t.bookId !== filterBookId) return;
 
-        // 过滤账户
-        if (filterAccountId && t.accountId !== filterAccountId) return;
+        // 过滤账户（支持普通交易 accountId 与转账交易 fromAccountId / toAccountId）
+        if (filterAccountId) {
+            const matchAccount = t.accountId === filterAccountId
+                || t.fromAccountId === filterAccountId
+                || t.toAccountId === filterAccountId;
+            if (!matchAccount) return;
+        }
 
         // 如果没有明确指定账户，说明是在总账明细页，此时过滤掉"余额调整"记录，使其不影响主页明细
         if (!filterAccountId && t.isAdjustment) return;
@@ -409,10 +414,11 @@ export function loadTransactions(currentSelectedMonth, filterAccountId = null, f
         if (t.type === 'income') {
             monthIncome += amt;
             grouped[t.date].income += amt;
-        } else {
+        } else if (t.type === 'expense') {
             monthExpense += amt;
             grouped[t.date].expense += amt;
         }
+        // 转账（t.type === 'transfer'）仅展示记录与联动余额，不计入月度/日度收支汇总
     });
 
     // 格式化并转为数组
@@ -1016,14 +1022,21 @@ export function saveCustomCategories(cats) {
 export function buildTransactionFingerprint(tx) {
     const amountNum = parseFloat(tx.amount);
     const normalizedAmount = Number.isFinite(amountNum) ? amountNum.toFixed(2) : '0.00';
+    const toAmountNum = tx.toAmount !== undefined && tx.toAmount !== null && tx.toAmount !== ''
+        ? parseFloat(tx.toAmount)
+        : NaN;
+    const normalizedToAmount = Number.isFinite(toAmountNum) ? toAmountNum.toFixed(2) : '';
     return [
         tx.bookId || '',
         tx.date || '',
         tx.type || 'expense',
         tx.title || '',
         normalizedAmount,
+        normalizedToAmount,
         tx.note || '',
         tx.accountId || '',
+        tx.fromAccountId || '',
+        tx.toAccountId || '',
         tx.isAdjustment ? '1' : '0'
     ].join('|');
 }
@@ -1155,6 +1168,12 @@ export async function importAllData(data, mode) {
             data.transactions.forEach(tx => {
                 if (tx.accountId && accountIdRemap[tx.accountId]) {
                     tx.accountId = accountIdRemap[tx.accountId];
+                }
+                if (tx.fromAccountId && accountIdRemap[tx.fromAccountId]) {
+                    tx.fromAccountId = accountIdRemap[tx.fromAccountId];
+                }
+                if (tx.toAccountId && accountIdRemap[tx.toAccountId]) {
+                    tx.toAccountId = accountIdRemap[tx.toAccountId];
                 }
                 const fp = buildTransactionFingerprint(tx);
                 const remain = existingCounts.get(fp) || 0;

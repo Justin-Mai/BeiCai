@@ -688,6 +688,8 @@ function setupDetailActionListeners(assetId) {
 function renderAssetTransactions(assetId, container, selectedMonth = null) {
     const queryMonth = selectedMonth || getCurrentYearMonth();
     const { groupedData } = loadTransactions(queryMonth, assetId);
+    const accNameMap = {};
+    loadAccounts().forEach(a => { accNameMap[a.id] = a.name; });
 
     if (groupedData.length === 0) {
         const emptyMsg = queryMonth === 'all' ? '暂无该账户的历史记录' : '该月份暂无收支或余额调整记录';
@@ -700,20 +702,42 @@ function renderAssetTransactions(assetId, container, selectedMonth = null) {
             <div class="day-header" style="background: transparent;">
                 <div>${queryMonth === 'all' ? group.date : group.date.substring(5)} ${group.day}</div>
             </div>
-            ${group.transactions.map(t => `
+            ${group.transactions.map(t => {
+                let title = t.title;
+                let amountClass = t.type;
+                let amountText = `${t.type === 'expense' ? '-' : '+'}${parseFloat(t.amount || 0).toFixed(2)}`;
+                if (t.type === 'transfer') {
+                    const isOut = t.fromAccountId === assetId;
+                    const fromName = accNameMap[t.fromAccountId] || t.fromAccountName || '转出账户';
+                    const toName = accNameMap[t.toAccountId] || t.toAccountName || '转入账户';
+                    if (isOut) {
+                        title = `转出至 ${toName}`;
+                        amountClass = 'expense';
+                        amountText = `-${parseFloat(t.amount || 0).toFixed(2)}`;
+                    } else {
+                        title = `转入自 ${fromName}`;
+                        amountClass = 'income';
+                        const inAmt = t.toAmount !== undefined && t.toAmount !== null && t.toAmount !== ''
+                            ? parseFloat(t.toAmount)
+                            : parseFloat(t.amount);
+                        amountText = `+${(inAmt || 0).toFixed(2)}`;
+                    }
+                }
+                return `
                 <div class="transaction-item no-border">
                     <div class="t-icon-wrap" style="background-color: #f2f2f7;">
-                        <ion-icon name="${t.icon || 'receipt-outline'}"></ion-icon>
+                        <ion-icon name="${escapeHtml(t.icon || 'receipt-outline')}"></ion-icon>
                     </div>
                     <div class="t-details">
-                        <div class="t-title">${escapeHtml(t.title)}</div>
+                        <div class="t-title">${escapeHtml(title)}</div>
                         <div style="font-size:12px;color:#999;">${escapeHtml(t.note || '')}</div>
                     </div>
-                    <div class="t-amount ${t.type}">
-                        ${t.type === 'expense' ? '-' : '+'}${parseFloat(t.amount || 0).toFixed(2)}
+                    <div class="t-amount ${amountClass}">
+                        ${amountText}
                     </div>
                 </div>
-            `).join('')}
+                `;
+            }).join('')}
         </div>
     `).join('');
 }

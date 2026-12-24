@@ -40,3 +40,13 @@ test('buildPieData 空列表与零金额返回规范结构', () => {
     const zeroData = buildPieData([{ type: 'expense', title: '其他', amount: '0' }], 'expense');
     assert.equal(parseFloat(zeroData[0].value), 0);
 });
+
+test('buildPieData 忽略转账记录', () => {
+    const txs = [
+        { type: 'expense', title: '餐饮', amount: '50.00' },
+        { type: 'transfer', title: '转账', amount: '1000.00' },
+        { type: 'income', title: '工资', amount: '5000.00' }
+    ];
+    assert.deepEqual(buildPieData(txs, 'expense'), [{ name: '餐饮', value: '50.00' }]);
+    assert.deepEqual(buildPieData(txs, 'income'), [{ name: '工资', value: '5000.00' }]);
+});

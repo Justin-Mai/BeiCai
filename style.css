@@ -669,6 +669,98 @@ body {
     color: var(--income-color);
 }
 
+.t-amount.transfer {
+    color: #555555;
+}
+
+.transfer-accounts-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.transfer-accounts-bar.hidden {
+    display: none;
+}
+
+.transfer-account-box {
+    flex: 1;
+    min-width: 0;
+    border: 1.5px solid #e5e5ea;
+    border-radius: 10px;
+    padding: 8px 10px;
+    background: #fafafa;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: border-color 0.15s, background-color 0.15s;
+}
+
+.transfer-account-box:active {
+    border-color: #000;
+    background: #f2f2f7;
+}
+
+.transfer-role-label {
+    font-size: 11px;
+    color: #888;
+}
+
+.transfer-acc-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.transfer-acc-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: #111;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.transfer-acc-balance {
+    font-size: 11px;
+    color: #666;
+}
+
+.transfer-swap-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1.5px solid #000;
+    background: #fff;
+    color: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.15s, background-color 0.15s;
+}
+
+.transfer-swap-btn:active {
+    background: #f2f2f7;
+    transform: rotate(180deg);
+}
+
+.transfer-rate-hint {
+    font-size: 12px;
+    color: #666;
+    text-align: right;
+    margin-bottom: 4px;
+}
+
+.transfer-rate-hint.hidden {
+    display: none;
+}
+
 /* Bottom Navigation */
 .bottom-nav {
     position: absolute;

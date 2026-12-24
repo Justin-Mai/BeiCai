@@ -173,14 +173,16 @@ window.handleAppBack = function handleAppBack() {
     if (activeModals.length > 0) {
         const topModal = activeModals[activeModals.length - 1];
 
-        // 特殊处理记账弹窗步骤返回
+        // 特殊处理记账弹窗步骤返回（转账模式直接关闭弹窗，不再退回分类选择）
         if (topModal.id === 'addModal') {
             const stepAmount = document.getElementById('stepAmount');
             const stepCategory = document.getElementById('stepCategory');
             const typeToggle = document.getElementById('modalTypeToggle');
             const keySubmitAnother = document.getElementById('keySubmitAnother');
+            const transferBar = document.getElementById('transferAccountsBar');
+            const isTransferMode = transferBar && !transferBar.classList.contains('hidden');
 
-            if (stepAmount && !stepAmount.classList.contains('hidden') && keySubmitAnother && keySubmitAnother.style.display !== 'none') {
+            if (!isTransferMode && stepAmount && !stepAmount.classList.contains('hidden') && keySubmitAnother && keySubmitAnother.style.display !== 'none') {
                 stepAmount.classList.add('hidden');
                 if (stepCategory) stepCategory.classList.remove('hidden');
                 if (typeToggle) typeToggle.style.visibility = 'visible';

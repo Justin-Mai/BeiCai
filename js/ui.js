@@ -3,13 +3,15 @@ import { showAlert, showConfirm, showPrompt } from './dialog.js';
 import { getCategories, addCustomCategory, deleteCustomCategory, CATEGORY_ICONS } from './categories.js';
 import { openMonthPicker, openDatePicker } from './date-picker.js';
 import { escapeHtml, renderIconHtml } from './utils.js';
-import { loadAccounts } from './store.js';
+import { loadAccounts, getExchangeRates } from './store.js';
 import { getDisplayAssetIcon } from './assets.js';
 
 let currentIconName = "restaurant-outline";
 let currentType = "expense";
 let currentCategory = "餐饮";
 let currentAccountId = null;
+let transferFromId = null;
+let transferToId = null;
 let editingId = null;
 let editingTx = null;
 let keypadDateValue = ''; // 记账键盘选择的完整日期 YYYY-MM-DD
@@ -130,6 +132,29 @@ export function renderTransactions(groupedData) {
         `;
 
         const transactionsHtml = dayGroup.transactions.map(t => {
+            if (t.type === 'transfer') {
+                const fromName = (t.fromAccountId && accNameMap[t.fromAccountId]) || t.fromAccountName || '转出账户';
+                const toName = (t.toAccountId && accNameMap[t.toAccountId]) || t.toAccountName || '转入账户';
+                const fromAmt = parseFloat(t.amount || 0).toFixed(2);
+                const isCrossCurrency = t.fromCurrency && t.toCurrency && t.fromCurrency !== t.toCurrency;
+                const amountText = isCrossCurrency
+                    ? `${fromAmt} ${escapeHtml(t.fromCurrency)} → ${parseFloat(t.toAmount || t.amount || 0).toFixed(2)} ${escapeHtml(t.toCurrency)}`
+                    : fromAmt;
+                return `
+                <div class="transaction-item" data-id="${t.id}">
+                    <div class="t-icon-wrap">
+                        <ion-icon name="swap-horizontal-outline"></ion-icon>
+                    </div>
+                    <div class="t-details">
+                        <div class="t-title">转账 <span class="t-account-tag">${escapeHtml(fromName)} → ${escapeHtml(toName)}</span>${t.note ? `<span style="font-size:12px;color:#999;font-weight:normal;"> - ${escapeHtml(t.note)}</span>` : ''}</div>
+                    </div>
+                    <div class="t-amount transfer">
+                        ${amountText}
+                    </div>
+                </div>
+                `;
+            }
+
             const accName = (t.accountId && accNameMap[t.accountId]) || t.accountName || '';
             const accTagHtml = accName ? `<span class="t-account-tag">${escapeHtml(accName)}</span>` : '';
             return `
@@ -402,6 +427,117 @@ export function getKeypadDateValue() {
 function updateAmountDisplay() {
     const amountDisplay = document.getElementById('amountDisplay');
     if (amountDisplay) amountDisplay.textContent = keypadController.getDisplayAmount();
+    if (currentType === 'transfer') {
+        updateTransferRateHint();
+    }
+}
+
+function getTransferToAmount(amountNum, fromAcc, toAcc) {
+    const fromCur = (fromAcc && fromAcc.currency) || 'CNY';
+    const toCur = (toAcc && toAcc.currency) || 'CNY';
+    if (fromCur === toCur) return amountNum;
+    const rates = getExchangeRates();
+    const fromRate = rates[fromCur] || 1;
+    const toRate = rates[toCur] || 1;
+    return Math.round((amountNum * fromRate / toRate) * 100) / 100;
+}
+
+function updateTransferRateHint() {
+    const hintEl = document.getElementById('transferRateHint');
+    if (!hintEl) return;
+    if (currentType !== 'transfer') {
+        hintEl.classList.add('hidden');
+        return;
+    }
+    const accounts = loadAccounts();
+    const fromAcc = transferFromId ? accounts.find(a => a.id === transferFromId) : null;
+    const toAcc = transferToId ? accounts.find(a => a.id === transferToId) : null;
+    const fromCur = (fromAcc && fromAcc.currency) || 'CNY';
+    const toCur = (toAcc && toAcc.currency) || 'CNY';
+    if (!fromAcc || !toAcc || fromCur === toCur) {
+        hintEl.classList.add('hidden');
+        return;
+    }
+    const raw = keypadController.getCurrentAmount();
+    const num = parseFloat(raw) || 0;
+    const converted = getTransferToAmount(num, fromAcc, toAcc);
+    hintEl.textContent = `按参考汇率折合转入：≈ ${converted.toFixed(2)} ${toCur}`;
+    hintEl.classList.remove('hidden');
+}
+
+function updateTransferUI() {
+    const accounts = loadAccounts();
+    const fromAcc = transferFromId ? accounts.find(a => a.id === transferFromId) : null;
+    const toAcc = transferToId ? accounts.find(a => a.id === transferToId) : null;
+
+    const fromIcon = document.getElementById('transferFromIcon');
+    const fromName = document.getElementById('transferFromName');
+    const fromBal = document.getElementById('transferFromBalance');
+    if (fromIcon && fromName && fromBal) {
+        if (fromAcc) {
+            fromIcon.innerHTML = renderIconHtml(getDisplayAssetIcon(fromAcc));
+            fromName.textContent = fromAcc.name;
+            const cur = fromAcc.currency && fromAcc.currency !== 'CNY' ? ` ${fromAcc.currency}` : '';
+            fromBal.textContent = `余额 ${(fromAcc.balance || 0).toFixed(2)}${cur}`;
+        } else {
+            fromIcon.innerHTML = '<ion-icon name="wallet-outline"></ion-icon>';
+            fromName.textContent = '请选择';
+            fromBal.textContent = '--';
+        }
+    }
+
+    const toIcon = document.getElementById('transferToIcon');
+    const toName = document.getElementById('transferToName');
+    const toBal = document.getElementById('transferToBalance');
+    if (toIcon && toName && toBal) {
+        if (toAcc) {
+            toIcon.innerHTML = renderIconHtml(getDisplayAssetIcon(toAcc));
+            toName.textContent = toAcc.name;
+            const cur = toAcc.currency && toAcc.currency !== 'CNY' ? ` ${toAcc.currency}` : '';
+            toBal.textContent = `余额 ${(toAcc.balance || 0).toFixed(2)}${cur}`;
+        } else {
+            toIcon.innerHTML = '<ion-icon name="card-outline"></ion-icon>';
+            toName.textContent = '请选择';
+            toBal.textContent = '--';
+        }
+    }
+
+    updateTransferRateHint();
+}
+
+function setTransferModeUI(enabled) {
+    const transferBar = document.getElementById('transferAccountsBar');
+    const rateHint = document.getElementById('transferRateHint');
+    const backToCatBtn = document.getElementById('backToCatBtn');
+    const accountSelector = document.getElementById('keypadAccountSelector');
+    const stepCategory = document.getElementById('stepCategory');
+    const stepAmount = document.getElementById('stepAmount');
+    const selectedCatIcon = document.getElementById('selectedCatIcon');
+    const selectedCatName = document.getElementById('selectedCatName');
+
+    if (enabled) {
+        if (stepCategory) stepCategory.classList.add('hidden');
+        if (stepAmount) stepAmount.classList.remove('hidden');
+        if (transferBar) transferBar.classList.remove('hidden');
+        if (backToCatBtn) backToCatBtn.style.visibility = 'hidden';
+        if (accountSelector) accountSelector.style.display = 'none';
+        if (selectedCatIcon) selectedCatIcon.setAttribute('name', 'swap-horizontal-outline');
+        if (selectedCatName) selectedCatName.textContent = '转账';
+
+        // 若未选且有至少 2 个账户，默认选中前两个不同账户
+        const accounts = loadAccounts();
+        if (!transferFromId && accounts.length >= 1) transferFromId = accounts[0].id;
+        if (!transferToId && accounts.length >= 2) {
+            const other = accounts.find(a => a.id !== transferFromId);
+            transferToId = other ? other.id : null;
+        }
+        updateTransferUI();
+    } else {
+        if (transferBar) transferBar.classList.add('hidden');
+        if (rateHint) rateHint.classList.add('hidden');
+        if (backToCatBtn) backToCatBtn.style.visibility = 'visible';
+        if (accountSelector) accountSelector.style.display = 'flex';
+    }
 }
 
 function updateAccountPillUI() {
@@ -512,6 +648,9 @@ function closeModal() {
         editingId = null;
         editingTx = null;
         currentAccountId = null;
+        transferFromId = null;
+        transferToId = null;
+        setTransferModeUI(false);
         if(noteInput) noteInput.value = '';
         updateAmountDisplay();
         updateAccountPillUI();
@@ -540,15 +679,63 @@ export function initModal(onSave, onDelete) {
             btn.classList.add('active');
 
             currentType = btn.getAttribute('data-type');
-            if (currentType === 'expense') {
-                if(expenseGrid) expenseGrid.classList.remove('hidden');
-                if(incomeGrid) incomeGrid.classList.add('hidden');
+            if (currentType === 'transfer') {
+                setTransferModeUI(true);
+                updateAmountDisplay();
             } else {
-                if(incomeGrid) incomeGrid.classList.remove('hidden');
-                if(expenseGrid) expenseGrid.classList.add('hidden');
+                setTransferModeUI(false);
+                if (stepAmount) stepAmount.classList.add('hidden');
+                if (stepCategory) stepCategory.classList.remove('hidden');
+                if (currentType === 'expense') {
+                    if (expenseGrid) expenseGrid.classList.remove('hidden');
+                    if (incomeGrid) incomeGrid.classList.add('hidden');
+                } else {
+                    if (incomeGrid) incomeGrid.classList.remove('hidden');
+                    if (expenseGrid) expenseGrid.classList.add('hidden');
+                }
             }
         });
     });
+
+    // Transfer account selectors & swap
+    const transferFromBox = document.getElementById('transferFromBox');
+    const transferToBox = document.getElementById('transferToBox');
+    const swapTransferBtn = document.getElementById('swapTransferAccountsBtn');
+
+    if (transferFromBox) {
+        transferFromBox.addEventListener('click', () => {
+            openAccountPicker(transferFromId, (selected) => {
+                if (!selected) return;
+                if (selected.id === transferToId) {
+                    transferToId = transferFromId;
+                }
+                transferFromId = selected.id;
+                updateTransferUI();
+            }, { allowNone: false, title: '选择转出账户' });
+        });
+    }
+
+    if (transferToBox) {
+        transferToBox.addEventListener('click', () => {
+            openAccountPicker(transferToId, (selected) => {
+                if (!selected) return;
+                if (selected.id === transferFromId) {
+                    transferFromId = transferToId;
+                }
+                transferToId = selected.id;
+                updateTransferUI();
+            }, { allowNone: false, title: '选择转入账户' });
+        });
+    }
+
+    if (swapTransferBtn) {
+        swapTransferBtn.addEventListener('click', () => {
+            const tmp = transferFromId;
+            transferFromId = transferToId;
+            transferToId = tmp;
+            updateTransferUI();
+        });
+    }
 
     // Delegated Category click + long-press delete
     let longPressTimer = null;
@@ -679,33 +866,77 @@ export function initModal(onSave, onDelete) {
         }
 
         const amountStr = keypadController.getCurrentAmount();
-        if (parseFloat(amountStr) <= 0) {
+        const amountNum = parseFloat(amountStr);
+        if (!Number.isFinite(amountNum) || amountNum <= 0) {
             await showAlert("请输入有效金额");
             return;
         }
 
         let dateVal = getKeypadDateValue();
-
         const txId = editingId || Date.now();
         const baseTx = editingTx ? { ...editingTx } : {};
-        const matchedAcc = currentAccountId ? loadAccounts().find(a => a.id === currentAccountId) : null;
-        const newTx = {
-            ...baseTx,
-            id: txId,
-            type: currentType,
-            title: currentCategory,
-            icon: currentIconName,
-            amount: amountStr,
-            date: dateVal,
-            note: noteInput ? noteInput.value : '',
-            accountId: currentAccountId || null,
-            accountName: matchedAcc ? matchedAcc.name : ''
-        };
+        let newTx;
+
+        if (currentType === 'transfer') {
+            const accounts = loadAccounts();
+            const fromAcc = transferFromId ? accounts.find(a => a.id === transferFromId) : null;
+            const toAcc = transferToId ? accounts.find(a => a.id === transferToId) : null;
+            if (!fromAcc || !toAcc) {
+                await showAlert('请选择转出账户和转入账户');
+                return;
+            }
+            if (fromAcc.id === toAcc.id) {
+                await showAlert('转出账户和转入账户不能相同');
+                return;
+            }
+            const toAmountNum = getTransferToAmount(amountNum, fromAcc, toAcc);
+            newTx = {
+                ...baseTx,
+                id: txId,
+                type: 'transfer',
+                title: '转账',
+                icon: 'swap-horizontal-outline',
+                amount: amountNum.toFixed(2),
+                toAmount: toAmountNum.toFixed(2),
+                fromAccountId: fromAcc.id,
+                toAccountId: toAcc.id,
+                fromAccountName: fromAcc.name,
+                toAccountName: toAcc.name,
+                fromCurrency: fromAcc.currency || 'CNY',
+                toCurrency: toAcc.currency || 'CNY',
+                accountId: null,
+                accountName: '',
+                date: dateVal,
+                note: noteInput ? noteInput.value : ''
+            };
+        } else {
+            const matchedAcc = currentAccountId ? loadAccounts().find(a => a.id === currentAccountId) : null;
+            newTx = {
+                ...baseTx,
+                id: txId,
+                type: currentType,
+                title: currentCategory,
+                icon: currentIconName,
+                amount: amountStr,
+                date: dateVal,
+                note: noteInput ? noteInput.value : '',
+                accountId: currentAccountId || null,
+                accountName: matchedAcc ? matchedAcc.name : ''
+            };
+        }
 
         if (saveCallback) saveCallback(newTx);
 
         if (closeAfter) {
             closeModal();
+        } else if (currentType === 'transfer') {
+            // 转账模式下“再记”保持在转账界面，仅重置金额与备注
+            keypadController.reset();
+            if (noteInput) noteInput.value = '';
+            editingId = null;
+            editingTx = null;
+            updateTransferUI();
+            updateAmountDisplay();
         } else {
             // 继续记一笔：回到分类选择页
             const stepCategory = document.getElementById('stepCategory');
@@ -763,7 +994,10 @@ export function openModalForNew(prefill) {
     editingId = null;
     editingTx = null;
     currentAccountId = (prefill && prefill.accountId) ? prefill.accountId : null;
+    transferFromId = (prefill && prefill.fromAccountId) ? prefill.fromAccountId : null;
+    transferToId = (prefill && prefill.toAccountId) ? prefill.toAccountId : null;
     keypadController.reset();
+    setTransferModeUI(false);
     updateAccountPillUI();
 
     const typeBtns = document.querySelectorAll('.type-btn');
@@ -798,8 +1032,11 @@ export function openModalForNew(prefill) {
         typeBtns[1].classList.add('active');
     }
 
-    // 设置分类
-    if (prefill && prefill.category) {
+    // 设置分类（非转账模式）
+    if (currentType === 'transfer') {
+        if (typeBtns[2]) typeBtns[2].classList.add('active');
+        setTransferModeUI(true);
+    } else if (prefill && prefill.category) {
         currentCategory = prefill.category;
         currentIconName = prefill.icon || 'ellipsis-horizontal-outline';
     } else {
@@ -815,18 +1052,20 @@ export function openModalForNew(prefill) {
         }
     }
 
-    if (expenseGrid) {
-        if (currentType === 'expense') {
-            expenseGrid.classList.remove('hidden');
-        } else {
-            expenseGrid.classList.add('hidden');
+    if (currentType !== 'transfer') {
+        if (expenseGrid) {
+            if (currentType === 'expense') {
+                expenseGrid.classList.remove('hidden');
+            } else {
+                expenseGrid.classList.add('hidden');
+            }
         }
-    }
-    if (incomeGrid) {
-        if (currentType === 'income') {
-            incomeGrid.classList.remove('hidden');
-        } else {
-            incomeGrid.classList.add('hidden');
+        if (incomeGrid) {
+            if (currentType === 'income') {
+                incomeGrid.classList.remove('hidden');
+            } else {
+                incomeGrid.classList.add('hidden');
+            }
         }
     }
 
@@ -850,8 +1089,10 @@ export function openModalForNew(prefill) {
         }
     }
 
-    // 如果有预填充数据，直接跳到金额输入步骤
-    if (prefill && (prefill.amount || prefill.category)) {
+    // 如果有预填充数据，直接跳到金额输入步骤（转账模式已在上面打开）
+    if (currentType === 'transfer') {
+        if (typeToggle) typeToggle.style.visibility = 'visible';
+    } else if (prefill && (prefill.amount || prefill.category)) {
         if (prefill.amount) {
             keypadController.setAmount(prefill.amount.toString());
         }
@@ -874,6 +1115,8 @@ export function openModalForEdit(tx) {
     editingId = tx.id;
     editingTx = tx;
     currentAccountId = tx.accountId || null;
+    transferFromId = tx.fromAccountId || null;
+    transferToId = tx.toAccountId || null;
     keypadDateValue = tx.date;
     keypadController.setAmount(tx.amount.toString());
     currentType = tx.type;
@@ -911,10 +1154,15 @@ export function openModalForEdit(tx) {
 
     // Type toggles sync UI
     typeBtns.forEach(b => b.classList.remove('active'));
-    if(currentType === 'expense' && typeBtns.length > 0) {
+    if (currentType === 'expense' && typeBtns.length > 0) {
         typeBtns[0].classList.add('active');
-    } else if(currentType === 'income' && typeBtns.length > 1) {
+        setTransferModeUI(false);
+    } else if (currentType === 'income' && typeBtns.length > 1) {
         typeBtns[1].classList.add('active');
+        setTransferModeUI(false);
+    } else if (currentType === 'transfer' && typeBtns.length > 2) {
+        typeBtns[2].classList.add('active');
+        setTransferModeUI(true);
     }
 
     if (stepCategory) stepCategory.classList.add('hidden');

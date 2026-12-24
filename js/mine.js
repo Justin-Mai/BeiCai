@@ -170,12 +170,20 @@ function buildExportRows(bookId = null, includeBookColumn = false) {
         .filter(t => !t.isAdjustment)
         .filter(t => !bookId || t.bookId === bookId)
         .map(t => {
+            let typeLabel = t.type === 'income' ? '收入' : '支出';
+            let accountLabel = t.accountId ? (accNameMap[t.accountId] || t.accountName || '') : '';
+            if (t.type === 'transfer') {
+                typeLabel = '转账';
+                const fromName = accNameMap[t.fromAccountId] || t.fromAccountName || '';
+                const toName = accNameMap[t.toAccountId] || t.toAccountName || '';
+                accountLabel = `${fromName} -> ${toName}`;
+            }
             const row = {
                 '日期': t.date,
-                '类型': t.type === 'income' ? '收入' : '支出',
+                '类型': typeLabel,
                 '分类': t.title,
                 '金额': parseFloat(t.amount) || 0,
-                '账户': t.accountId ? (accNameMap[t.accountId] || '') : '',
+                '账户': accountLabel,
                 '备注': t.note || ''
             };
             if (includeBookColumn) {
@@ -669,17 +677,34 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(parsedDate)) { skipped++; return; }
 
         let type = 'expense';
-        if (typeStr.includes('收入') || typeStr.toLowerCase() === 'income') type = 'income';
+        if (typeStr.includes('转账') || typeStr.toLowerCase() === 'transfer') type = 'transfer';
+        else if (typeStr.includes('收入') || typeStr.toLowerCase() === 'income') type = 'income';
 
         amount = String(amount).replace(/[¥￥,\s]/g, '');
         const numAmount = Math.abs(parseFloat(amount)) || 0;
         if (numAmount === 0) { skipped++; return; }
 
         const catInfo = catMap[category];
-        const icon = catInfo ? catInfo.icon : (type === 'income' ? 'wallet-outline' : 'cube-outline');
+        const icon = type === 'transfer'
+            ? 'swap-horizontal-outline'
+            : (catInfo ? catInfo.icon : (type === 'income' ? 'wallet-outline' : 'cube-outline'));
 
         let accountId = null;
-        if (accountName && accIdMap[accountName]) accountId = accIdMap[accountName];
+        let fromAccountId = null;
+        let toAccountId = null;
+        let fromAccountName = '';
+        let toAccountName = '';
+        if (type === 'transfer' && accountName) {
+            const parts = String(accountName).split(/\s*(?:->|→)\s*/);
+            if (parts.length >= 2) {
+                fromAccountName = parts[0].trim();
+                toAccountName = parts[1].trim();
+                fromAccountId = accIdMap[fromAccountName] || null;
+                toAccountId = accIdMap[toAccountName] || null;
+            }
+        } else if (accountName && accIdMap[accountName]) {
+            accountId = accIdMap[accountName];
+        }
 
         // 根据账本名称查找账本ID，若不存在则仅在内存中暂存虚拟账本对象，待用户确认导入后落盘
         let bookId = getActiveBookId() || 'book_default';
@@ -700,13 +725,29 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
             }
         }
 
-        const tx = {
-            id: Date.now() + idx,
-            type, title: category || '其他', icon,
-            amount: numAmount.toFixed(2),
-            date: parsedDate, note: note || '', accountId,
-            bookId
-        };
+        const tx = type === 'transfer'
+            ? {
+                id: Date.now() + idx,
+                type: 'transfer',
+                title: '转账',
+                icon,
+                amount: numAmount.toFixed(2),
+                toAmount: numAmount.toFixed(2),
+                fromAccountId,
+                toAccountId,
+                fromAccountName,
+                toAccountName,
+                date: parsedDate,
+                note: note || '',
+                bookId
+            }
+            : {
+                id: Date.now() + idx,
+                type, title: category || '其他', icon,
+                amount: numAmount.toFixed(2),
+                date: parsedDate, note: note || '', accountId,
+                bookId
+            };
         txs.push(tx);
     });
 

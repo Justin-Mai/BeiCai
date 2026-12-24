@@ -345,8 +345,8 @@ export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
         allFlatTransactions.forEach(t => {
             if (dataMap[t.date] !== undefined) {
                 filteredTx.push(t);
-                if(t.type === 'income') dataMap[t.date].inc += (parseFloat(t.amount) || 0);
-                else dataMap[t.date].exp += (parseFloat(t.amount) || 0);
+                if (t.type === 'income') dataMap[t.date].inc += (parseFloat(t.amount) || 0);
+                else if (t.type === 'expense') dataMap[t.date].exp += (parseFloat(t.amount) || 0);
             }
         });
         
@@ -365,8 +365,8 @@ export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
             const ym = t.date.substring(0, 7); 
             if (dataMap[ym] !== undefined) {
                 filteredTx.push(t);
-                if(t.type === 'income') dataMap[ym].inc += (parseFloat(t.amount) || 0);
-                else dataMap[ym].exp += (parseFloat(t.amount) || 0);
+                if (t.type === 'income') dataMap[ym].inc += (parseFloat(t.amount) || 0);
+                else if (t.type === 'expense') dataMap[ym].exp += (parseFloat(t.amount) || 0);
             }
         });
         
@@ -376,10 +376,10 @@ export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
         });
     }
 
-    // ====== 1.5 计算并更新顶部汇总数据 ======
+    // ====== 1.5 计算并更新顶部汇总数据（忽略转账记录） ======
     filteredTx.forEach(t => {
         if (t.type === 'income') totalRangeIncome += (parseFloat(t.amount) || 0);
-        else totalRangeExpense += (parseFloat(t.amount) || 0);
+        else if (t.type === 'expense') totalRangeExpense += (parseFloat(t.amount) || 0);
     });
 
     const incomeEl = document.getElementById('totalRangeIncome');
