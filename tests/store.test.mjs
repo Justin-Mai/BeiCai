@@ -182,3 +182,17 @@ test('转账功能联动双账户余额、支持跨币种/还信用卡/编辑与
     assert.equal(store.getAccountById('acc_cmb').balance, 1600);
     assert.equal(store.getAccountById('acc_usd').balance, 100);
 });
+
+test('单账本覆盖导入时若未传入 ledgers 则不产生空幽灵账本', async () => {
+    await resetStore();
+    await store.importAllData({
+        transactions: [
+            { id: 300, bookId: 'book_default', type: 'expense', title: '餐饮', icon: 'restaurant-outline', amount: '25.00', date: '2026-12-24' }
+        ],
+        ledgers: undefined,
+        overwriteBookIds: ['book_default']
+    }, 'overwrite');
+    assert.equal(store.loadLedgers().length, 1);
+    assert.equal(store.loadLedgers()[0].id, 'book_default');
+    assert.equal(store.loadAllTransactions('book_default').length, 1);
+});

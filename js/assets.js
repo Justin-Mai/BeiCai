@@ -575,7 +575,7 @@ function openAssetModal(asset = null) {
 }
 
 async function handleSaveAsset() {
-    const name = document.getElementById('assetNameInput').value;
+    const name = document.getElementById('assetNameInput').value.trim();
     const type = document.getElementById('assetTypeInput').value;
     let balance = parseFloat(document.getElementById('assetBalanceInput').value) || 0;
     const currencyInput = document.getElementById('assetCurrencyInput');
@@ -686,11 +686,12 @@ function openAssetDetails(assetId, preserveMonth = false) {
     currentAssetDetailId = assetId;
     updateAssetMonthDisplay();
 
+    const creditLabel = /卡|visa|master/i.test(asset.name || '') ? '信用卡' : '负债';
     const types = {
         'cash': '现金',
         'bank': '储蓄卡',
         'virtual': '虚拟账户',
-        'credit': '信用卡',
+        'credit': creditLabel,
         'investment': '投资账户',
         'foreign_exchange': '跨境资产'
     };
@@ -763,6 +764,10 @@ function setupDetailActionListeners(assetId) {
 
             if (trimmedName !== asset.name) {
                 asset.name = trimmedName;
+                const matchedBrand = matchBrandIconByName(trimmedName);
+                if (matchedBrand) {
+                    asset.icon = matchedBrand;
+                }
                 await saveAccount(asset);
                 renderAssets();
                 openAssetDetails(assetId, true);
@@ -776,11 +781,9 @@ function setupDetailActionListeners(assetId) {
             e.stopPropagation();
             const confirmed = await showConfirm('确定要删除该资产吗？此操作不可撤销。');
             if (confirmed) {
-                deleteAccount(assetId);
-                setTimeout(() => {
-                    document.getElementById('assetDetailsPage').classList.add('hidden');
-                    renderAssets();
-                }, 100);
+                await deleteAccount(assetId);
+                document.getElementById('assetDetailsPage').classList.add('hidden');
+                renderAssets();
             }
         };
     }

@@ -14,7 +14,7 @@ import {
 import { showAlert, showConfirm } from './dialog.js';
 import { initAvatarCrop } from './avatar-crop.js';
 import { getCategories } from './categories.js';
-import { ASSET_PRESETS, ASSET_TYPE_ICONS } from './assets.js';
+import { ASSET_PRESETS, ASSET_TYPE_ICONS, matchBrandIconByName } from './assets.js';
 import { escapeHtml, getLocalDateCompact } from './utils.js';
 
 const EXPORT_ASSET_TYPE_LABELS = {
@@ -44,6 +44,8 @@ function resolveAssetIcon(type, name) {
     const presets = ASSET_PRESETS[type] || [];
     const matched = presets.find(p => p.name === name);
     if (matched) return matched.icon;
+    const brandIcon = matchBrandIconByName(name);
+    if (brandIcon) return brandIcon;
     return ASSET_TYPE_ICONS[type] || 'card-outline';
 }
 
@@ -156,11 +158,19 @@ function buildAccountIdMap() {
     return map;
 }
 
+/** 构建账户 name → currency 映射表（用于跨币种转账导入） */
+function buildAccountCurrencyMap() {
+    const accs = loadAccounts();
+    const map = {};
+    accs.forEach(acc => { map[acc.name] = acc.currency || 'CNY'; });
+    return map;
+}
+
 /** 构建导出数据行（通用）
  * @param {string|null} bookId - 可选：按账本 ID 过滤，null 表示全部
  * @param {boolean} includeBookColumn - 是否包含账本列
  */
-function buildExportRows(bookId = null, includeBookColumn = false) {
+export function buildExportRows(bookId = null, includeBookColumn = false) {
     const txs = loadAllTransactions();
     const accNameMap = buildAccountNameMap();
     const ledgerMap = {};
@@ -172,17 +182,28 @@ function buildExportRows(bookId = null, includeBookColumn = false) {
         .map(t => {
             let typeLabel = t.type === 'income' ? '收入' : '支出';
             let accountLabel = t.accountId ? (accNameMap[t.accountId] || t.accountName || '') : '';
+            let toAmountVal = '';
             if (t.type === 'transfer') {
                 typeLabel = '转账';
                 const fromName = accNameMap[t.fromAccountId] || t.fromAccountName || '';
                 const toName = accNameMap[t.toAccountId] || t.toAccountName || '';
                 accountLabel = `${fromName} -> ${toName}`;
+                const amtNum = parseFloat(t.amount) || 0;
+                const toAmtNum = t.toAmount !== undefined && t.toAmount !== null && t.toAmount !== ''
+                    ? parseFloat(t.toAmount)
+                    : amtNum;
+                const isCross = (t.fromCurrency && t.toCurrency && t.fromCurrency !== t.toCurrency)
+                    || (Number.isFinite(toAmtNum) && Math.abs(toAmtNum - amtNum) > 0.0001);
+                if (isCross && Number.isFinite(toAmtNum)) {
+                    toAmountVal = toAmtNum;
+                }
             }
             const row = {
                 '日期': t.date,
                 '类型': typeLabel,
                 '分类': t.title,
                 '金额': parseFloat(t.amount) || 0,
+                '转入金额': toAmountVal,
                 '账户': accountLabel,
                 '备注': t.note || ''
             };
@@ -265,6 +286,7 @@ async function exportAsJson(scope = 'current') {
     const rates = getExchangeRates();
     const installDate = getInstallDate();
     const customCategories = getCustomCategories();
+    const userProfile = getUserProfile();
 
     const backupObj = {
         transactions: txs,
@@ -272,6 +294,7 @@ async function exportAsJson(scope = 'current') {
         exchangeRates: rates,
         ledgers: ledgersData,
         customCategories,
+        userProfile,
         installDate
     };
     const jsonStr = JSON.stringify(backupObj, null, 2);
@@ -298,15 +321,26 @@ async function exportAsExcel(scope = 'current') {
     const includeBookColumn = scope === 'all';
     const rows = buildExportRows(bookId, includeBookColumn);
 
-    const headers = includeBookColumn
-        ? ['日期', '类型', '分类', '金额', '账户', '账本', '备注']
-        : ['日期', '类型', '分类', '金额', '账户', '备注'];
+    const hasCrossTransfer = rows.some(r => r['转入金额'] !== '' && r['转入金额'] !== undefined);
+    const headers = ['日期', '类型', '分类', '金额'];
+    const colWidths = [{ wch: 12 }, { wch: 6 }, { wch: 10 }, { wch: 12 }];
+    if (hasCrossTransfer) {
+        headers.push('转入金额');
+        colWidths.push({ wch: 12 });
+    }
+    headers.push('账户');
+    colWidths.push({ wch: 18 });
+    if (includeBookColumn) {
+        headers.push('账本');
+        colWidths.push({ wch: 12 });
+    }
+    headers.push('备注');
+    colWidths.push({ wch: 20 });
+
     const aoa = [headers, ...rows.map(r => headers.map(h => r[h]))];
 
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = includeBookColumn
-        ? [{ wch: 12 }, { wch: 6 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 20 }]
-        : [{ wch: 12 }, { wch: 6 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 20 }];
+    ws['!cols'] = colWidths;
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, '记账明细');
 
@@ -355,13 +389,16 @@ async function exportAsCsv(scope = 'current') {
     const includeBookColumn = scope === 'all';
     const rows = buildExportRows(bookId, includeBookColumn);
 
-    const headers = includeBookColumn
-        ? ['日期', '类型', '分类', '金额', '账户', '账本', '备注']
-        : ['日期', '类型', '分类', '金额', '账户', '备注'];
+    const hasCrossTransfer = rows.some(r => r['转入金额'] !== '' && r['转入金额'] !== undefined);
+    const headers = ['日期', '类型', '分类', '金额'];
+    if (hasCrossTransfer) headers.push('转入金额');
+    headers.push('账户');
+    if (includeBookColumn) headers.push('账本');
+    headers.push('备注');
     const csvLines = [headers.join(',')];
     rows.forEach(r => {
         const line = headers.map(h => {
-            const val = String(r[h] || '');
+            const val = String(r[h] ?? '');
             if (val.includes(',') || val.includes('"') || val.includes('\n')) {
                 return '"' + val.replace(/"/g, '""') + '"';
             }
@@ -413,13 +450,15 @@ async function applyImportData(mode) {
 
         if (data.transactions) {
             if (isSingleLedgerImport) {
-                // 单账本导入：重新生成ID，普通交易全部指派到当前活跃账本
+                // 单账本导入：重新生成ID，普通交易全部指派到当前活跃账本；
+                // 清空 data.ledgers 避免把源账本名误写入数据库形成空幽灵账本
                 data.transactions.forEach((tx, idx) => {
                     tx.id = timeBase + idx;
                     if (!tx.isAdjustment || !tx.bookId) {
                         tx.bookId = activeBookId;
                     }
                 });
+                data.ledgers = undefined;
                 data.overwriteBookIds = [activeBookId];
             } else {
                 // 多账本导入：按名称匹配已有账本
@@ -543,7 +582,7 @@ function parseJsonData(text) {
 }
 
 // ============ CSV 行解析（处理引号包裹的字段） ============
-function parseCsvLine(line) {
+export function parseCsvLine(line) {
     const result = [];
     let current = '';
     let inQuotes = false;
@@ -576,10 +615,11 @@ function parseCsvLine(line) {
 }
 
 // ============ 解析 Excel 资产账户 Sheet ============
-function parseAssetSheetRows(rows) {
-    if (!rows || rows.length === 0) return { accounts: [], nameIdMap: {} };
+export function parseAssetSheetRows(rows) {
+    if (!rows || rows.length === 0) return { accounts: [], nameIdMap: {}, nameCurrencyMap: {} };
     const accs = [];
     const nameIdMap = {};
+    const nameCurrencyMap = {};
     const timeBase = Date.now();
 
     rows.forEach((row, idx) => {
@@ -590,6 +630,10 @@ function parseAssetSheetRows(rows) {
         const rawBal = String(row['当前余额'] ?? row['余额'] ?? row['balance'] ?? '0').replace(/[¥￥,\s]/g, '');
         let balance = parseFloat(rawBal);
         if (isNaN(balance)) balance = 0;
+        // 负债账户手工填正数时自动转为负数，导出再导入的负数保持不变
+        if (type === 'credit' && balance > 0) {
+            balance = -balance;
+        }
         const currency = String(row['币种'] || row['currency'] || 'CNY').trim().toUpperCase() || 'CNY';
 
         const id = `acc_${timeBase}_${idx}`;
@@ -603,13 +647,14 @@ function parseAssetSheetRows(rows) {
             color: '#333333'
         });
         nameIdMap[name] = id;
+        nameCurrencyMap[name] = currency;
     });
 
-    return { accounts: accs, nameIdMap };
+    return { accounts: accs, nameIdMap, nameCurrencyMap };
 }
 
 // ============ 解析 Excel 余额调整记录 Sheet ============
-function parseAdjustmentSheetRows(rows, accIdMap) {
+export function parseAdjustmentSheetRows(rows, accIdMap) {
     if (!rows || rows.length === 0) return [];
     const adjTxs = [];
     const timeBase = Date.now() + 50000;
@@ -644,13 +689,14 @@ function parseAdjustmentSheetRows(rows, accIdMap) {
 }
 
 // ============ 解析 Excel/CSV 行数据 ============
-function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
+export function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false, extraAccCurrencyMap = {}) {
     if (!rows || rows.length === 0) {
         return allowEmpty ? { transactions: [], count: 0, skipped: 0, ledgers: [] } : null;
     }
 
     const catMap = buildCategoryMap();
     const accIdMap = { ...buildAccountIdMap(), ...extraAccIdMap };
+    const accCurrencyMap = { ...buildAccountCurrencyMap(), ...extraAccCurrencyMap };
 
     // 构建账本名称到ID的映射（预览阶段仅收集新账本，不直接写入数据库，避免用户取消导入后残留脏数据）
     const existingLedgers = loadLedgers();
@@ -690,10 +736,13 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
             : (catInfo ? catInfo.icon : (type === 'income' ? 'wallet-outline' : 'cube-outline'));
 
         let accountId = null;
+        let accountNameSnapshot = '';
         let fromAccountId = null;
         let toAccountId = null;
         let fromAccountName = '';
         let toAccountName = '';
+        let fromCurrency = 'CNY';
+        let toCurrency = 'CNY';
         if (type === 'transfer' && accountName) {
             const parts = String(accountName).split(/\s*(?:->|→)\s*/);
             if (parts.length >= 2) {
@@ -701,10 +750,21 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
                 toAccountName = parts[1].trim();
                 fromAccountId = accIdMap[fromAccountName] || null;
                 toAccountId = accIdMap[toAccountName] || null;
+                fromCurrency = accCurrencyMap[fromAccountName] || 'CNY';
+                toCurrency = accCurrencyMap[toAccountName] || 'CNY';
             }
-        } else if (accountName && accIdMap[accountName]) {
-            accountId = accIdMap[accountName];
+        } else if (accountName) {
+            const trimmedAccName = String(accountName).trim();
+            accountNameSnapshot = trimmedAccName;
+            if (accIdMap[trimmedAccName]) accountId = accIdMap[trimmedAccName];
         }
+
+        const rawToAmount = row['转入金额'] ?? row['toAmount'] ?? '';
+        const cleanedToAmount = String(rawToAmount).replace(/[¥￥,\s]/g, '');
+        const parsedToAmount = cleanedToAmount !== '' ? Math.abs(parseFloat(cleanedToAmount)) : NaN;
+        const resolvedToAmount = Number.isFinite(parsedToAmount) && parsedToAmount > 0
+            ? parsedToAmount.toFixed(2)
+            : numAmount.toFixed(2);
 
         // 根据账本名称查找账本ID，若不存在则仅在内存中暂存虚拟账本对象，待用户确认导入后落盘
         let bookId = getActiveBookId() || 'book_default';
@@ -732,11 +792,15 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
                 title: '转账',
                 icon,
                 amount: numAmount.toFixed(2),
-                toAmount: numAmount.toFixed(2),
+                toAmount: resolvedToAmount,
                 fromAccountId,
                 toAccountId,
                 fromAccountName,
                 toAccountName,
+                fromCurrency,
+                toCurrency,
+                accountId: null,
+                accountName: '',
                 date: parsedDate,
                 note: note || '',
                 bookId
@@ -745,7 +809,9 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
                 id: Date.now() + idx,
                 type, title: category || '其他', icon,
                 amount: numAmount.toFixed(2),
-                date: parsedDate, note: note || '', accountId,
+                date: parsedDate, note: note || '',
+                accountId,
+                accountName: accountNameSnapshot,
                 bookId
             };
         txs.push(tx);
@@ -909,11 +975,11 @@ function setupMineEvents() {
                             const wb = XLSX.read(new Uint8Array(event.target.result), { type: 'array' });
                             const assetSheet = wb.Sheets['资产账户'];
                             const assetRows = assetSheet ? XLSX.utils.sheet_to_json(assetSheet) : [];
-                            const { accounts: parsedAccounts, nameIdMap: parsedAccIdMap } = parseAssetSheetRows(assetRows);
+                            const { accounts: parsedAccounts, nameIdMap: parsedAccIdMap, nameCurrencyMap: parsedAccCurrencyMap } = parseAssetSheetRows(assetRows);
 
                             const ws = wb.Sheets['记账明细'] || wb.Sheets[wb.SheetNames[0]];
                             const rows = ws ? XLSX.utils.sheet_to_json(ws) : [];
-                            const parsed = parseTabularRows(rows, parsedAccIdMap, parsedAccounts.length > 0);
+                            const parsed = parseTabularRows(rows, parsedAccIdMap, parsedAccounts.length > 0, parsedAccCurrencyMap);
 
                             const adjSheet = wb.Sheets['余额调整记录'];
                             const adjRows = adjSheet ? XLSX.utils.sheet_to_json(adjSheet) : [];

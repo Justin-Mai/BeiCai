@@ -1,4 +1,4 @@
-import { createKeypadController } from './keypad.js';
+import { createKeypadController, evaluateExpression } from './keypad.js';
 import { showAlert, showConfirm, showPrompt } from './dialog.js';
 import { getCategories, addCustomCategory, deleteCustomCategory, CATEGORY_ICONS } from './categories.js';
 import { openMonthPicker, openDatePicker } from './date-picker.js';
@@ -14,6 +14,7 @@ let transferFromId = null;
 let transferToId = null;
 let editingId = null;
 let editingTx = null;
+let closeModalTimer = null;
 let keypadDateValue = ''; // 记账键盘选择的完整日期 YYYY-MM-DD
 
 const keypadController = createKeypadController();
@@ -459,7 +460,7 @@ function updateTransferRateHint() {
         return;
     }
     const raw = keypadController.getCurrentAmount();
-    const num = parseFloat(raw) || 0;
+    const num = evaluateExpression(raw);
     const converted = getTransferToAmount(num, fromAcc, toAcc);
     hintEl.textContent = `按参考汇率折合转入：≈ ${converted.toFixed(2)} ${toCur}`;
     hintEl.classList.remove('hidden');
@@ -640,7 +641,11 @@ function closeModal() {
     const noteInput = document.getElementById('txNote');
     
     if (modal) modal.classList.remove('active');
-    setTimeout(() => {
+    if (closeModalTimer) {
+        clearTimeout(closeModalTimer);
+    }
+    closeModalTimer = setTimeout(() => {
+        closeModalTimer = null;
         if(stepAmount) stepAmount.classList.add('hidden');
         if(stepCategory) stepCategory.classList.remove('hidden');
         if(typeToggle) typeToggle.style.visibility = 'visible';
@@ -991,6 +996,10 @@ export function initModal(onSave, onDelete) {
 }
 
 export function openModalForNew(prefill) {
+    if (closeModalTimer) {
+        clearTimeout(closeModalTimer);
+        closeModalTimer = null;
+    }
     editingId = null;
     editingTx = null;
     currentAccountId = (prefill && prefill.accountId) ? prefill.accountId : null;
@@ -1116,6 +1125,10 @@ export function openModalForNew(prefill) {
 }
 
 export function openModalForEdit(tx) {
+    if (closeModalTimer) {
+        clearTimeout(closeModalTimer);
+        closeModalTimer = null;
+    }
     editingId = tx.id;
     editingTx = tx;
     currentAccountId = tx.accountId || null;

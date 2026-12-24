@@ -1026,8 +1026,10 @@ export function buildTransactionFingerprint(tx) {
         ? parseFloat(tx.toAmount)
         : NaN;
     const normalizedToAmount = Number.isFinite(toAmountNum) ? toAmountNum.toFixed(2) : '';
+    // 余额调整记录归属全局资产账户，去重指纹不绑定 bookId，避免跨账本合并导入重复
+    const normalizedBookId = tx.isAdjustment ? '' : (tx.bookId || '');
     return [
-        tx.bookId || '',
+        normalizedBookId,
         tx.date || '',
         tx.type || 'expense',
         tx.title || '',
@@ -1104,6 +1106,11 @@ export async function importAllData(data, mode) {
             };
             settingsCache[CUSTOM_CATEGORIES_KEY] = normalizedCats;
             writes.push(persistKV(CUSTOM_CATEGORIES_KEY, normalizedCats));
+        }
+        if (data.userProfile && typeof data.userProfile === 'object') {
+            const mergedProfile = { ...DEFAULT_PROFILE, ...data.userProfile };
+            settingsCache[USER_PROFILE_KEY] = mergedProfile;
+            writes.push(persistKV(USER_PROFILE_KEY, mergedProfile));
         }
     } else {
         // 合并模式：账本、账户、自定义分类及交易均智能去重合并
@@ -1227,6 +1234,17 @@ export async function importAllData(data, mode) {
             });
             settingsCache[CUSTOM_CATEGORIES_KEY] = mergedCats;
             writes.push(persistKV(CUSTOM_CATEGORIES_KEY, mergedCats));
+        }
+        if (data.userProfile && typeof data.userProfile === 'object') {
+            const current = getUserProfile();
+            const isLocalDefault = current.name === DEFAULT_PROFILE.name
+                && current.slogan === DEFAULT_PROFILE.slogan
+                && current.avatar === DEFAULT_PROFILE.avatar;
+            if (isLocalDefault) {
+                const mergedProfile = { ...DEFAULT_PROFILE, ...data.userProfile };
+                settingsCache[USER_PROFILE_KEY] = mergedProfile;
+                writes.push(persistKV(USER_PROFILE_KEY, mergedProfile));
+            }
         }
     }
 
