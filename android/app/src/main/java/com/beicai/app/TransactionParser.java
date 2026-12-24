@@ -78,20 +78,20 @@ public class TransactionParser {
 
     // ==================== 分类关键词映射（支出） ====================
     private static final Map<String, String[]> EXPENSE_CATEGORY_MAP = new LinkedHashMap<String, String[]>() {{
-        put("餐饮", new String[]{"肯德基","麦当劳","星巴克","瑞幸","美团","饿了么","海底捞","必胜客","餐饮","餐厅","饭店","食堂","小吃","火锅","烧烤","奶茶","咖啡","蛋糕","面包","披萨","寿司","麻辣烫","黄焖鸡","沙县","蜜雪冰城","喜茶","奈雪","茶百道","古茗","霸王茶姬","库迪","Tims","汉堡王","德克士","吉野家","真功夫","西贝"});
+        put("餐饮", new String[]{"肯德基","麦当劳","星巴克","瑞幸","美团","饿了么","海底捞","必胜客","餐饮","餐厅","饭店","食堂","小吃","火锅","烧烤","奶茶","咖啡","蛋糕","面包","披萨","寿司","麻辣烫","黄焖鸡","沙县","蜜雪冰城","喜茶","奈雪","茶百道","古茗","霸王茶姬","库迪","Tims","汉堡王","德克士","吉野家","真功夫","西贝","老乡鸡"});
         put("零食", new String[]{"零食","坚果","薯片","巧克力","糖果","饼干","瓜子","花生","三只松鼠","良品铺子","百草味","来伊份","绝味","周黑鸭"});
         put("外卖", new String[]{"外卖","配送费","跑腿费","美团外卖","饿了么外卖"});
         put("交通", new String[]{"滴滴","出租车","地铁","公交","高铁","火车","机票","航空","打车","停车","加油","充电","过路费","ETC","共享单车","哈啰","青桔","美团单车","T3出行","曹操出行","高德打车","铁路12306","携程","飞猪","去哪儿","同程"});
-        put("通讯", new String[]{"中国移动","中国联通","中国电信","话费","流量","宽带","充值","手机充值"});
+        put("通讯", new String[]{"中国移动","中国联通","中国电信","话费","流量","宽带","话费充值","流量充值","手机充值","宽带充值"});
         put("住房", new String[]{"房租","物业","水费","电费","燃气","暖气","房贷","租金","物业费","供暖费"});
         put("居家", new String[]{"家居","家具","装修","保洁","洗衣","维修","快递","驿站","菜鸟","顺丰","京东快递","中通","圆通","韵达","申通","极兔"});
-        put("服饰", new String[]{"优衣库","ZARA","H&M","GAP","服装","衣服","鞋","包","帽","袜","内衣","NIKE","阿迪达斯","安踏","李宁","耐克"});
+        put("服饰", new String[]{"优衣库","ZARA","H&M","GAP","服装","衣服","箱包","手提包","背包","皮包","女包","男包","鞋子","运动鞋","皮鞋","帽子","袜子","内衣","NIKE","阿迪达斯","安踏","李宁","耐克"});
         put("美妆", new String[]{"化妆品","护肤","美甲","美发","理发","面膜","口红","香水","兰蔻","雅诗兰黛","欧莱雅","资生堂","SK-II","完美日记","花西子","珀莱雅"});
         put("购物", new String[]{"淘宝","京东","拼多多","天猫","苏宁","唯品会","商城","超市","便利店","百货","沃尔玛","永辉","盒马","大润发","全家","7-11","罗森","物美","华润万家","山姆","Costco","名创优品","无印良品","宜家"});
         put("运动", new String[]{"健身","游泳","瑜伽","球场","运动","体育","器材","Keep","健身房","羽毛球场","篮球场"});
         put("娱乐", new String[]{"电影","游戏","KTV","网吧","剧本杀","密室","演出","门票","景区","旅游","酒店","民宿","Steam","PlayStation","Switch","电影院","万达","猫眼","淘票票","大麦","迪士尼","环球影城"});
-        put("社交", new String[]{"红包","转账","AA","聚会","请客","份子钱","随礼"});
-        put("医疗", new String[]{"医院","药房","药店","诊所","挂号","体检","牙科","眼科","药","处方","口腔","丁香医生","阿里健康","京东健康"});
+        put("社交", new String[]{"发红包","微信红包","朋友转账","AA","聚会","请客","份子钱","随礼"});
+        put("医疗", new String[]{"医院","药房","药店","大药房","药品","购药","买药","医药","诊所","挂号","体检","牙科","眼科","处方","口腔","丁香医生","阿里健康","京东健康"});
         put("教育", new String[]{"学费","培训","课程","教材","考试","书店","图书馆","网课","得到","知乎","极客时间","慕课"});
         put("书籍", new String[]{"图书","书籍","当当","kindle","电子书","阅读","豆瓣阅读","微信读书"});
         put("孩子", new String[]{"奶粉","尿不湿","玩具","幼儿园","托儿所","童装","童鞋","婴儿","母婴"});
@@ -326,14 +326,14 @@ public class TransactionParser {
         }
         result.type = isIncome ? "income" : "expense";
 
-        // 7. 优先用商户名匹配分类，未命中再用全文匹配
+        // 7. 优先用商户名匹配分类，未命中再用过滤促销广告行后的全文匹配
         String categorySource = (result.merchant != null && !result.merchant.isEmpty())
             ? result.merchant
-            : fullText;
+            : filterPromoLines(fullText);
         Map<String, String[]> targetMap = isIncome ? INCOME_CATEGORY_MAP : EXPENSE_CATEGORY_MAP;
         result.category = matchCategory(categorySource, targetMap);
         if ("其他".equals(result.category)) {
-            result.category = matchCategory(fullText, targetMap);
+            result.category = matchCategory(filterPromoLines(fullText), targetMap);
         }
         result.icon = resolveIcon(result.category);
 
@@ -379,17 +379,24 @@ public class TransactionParser {
         // 4. 提取日期
         result.date = extractDate(text);
 
-        // 5. 判断收入/支出并匹配分类
+        // 5. 判断收入/支出（结合主金额前导正负号）并匹配分类
         boolean isIncome = detectIncome(text);
+        String signedPrefix = detectPrimaryAmountSign(text);
+        if ("-".equals(signedPrefix) && !containsStrongIncomeKeyword(text)) {
+            isIncome = false;
+        } else if ("+".equals(signedPrefix) && !containsStrongExpenseKeyword(text)) {
+            isIncome = true;
+        }
         result.type = isIncome ? "income" : "expense";
 
         Map<String, String[]> targetMap = isIncome ? INCOME_CATEGORY_MAP : EXPENSE_CATEGORY_MAP;
+        String cleanForCat = filterPromoLines(text);
         result.category = matchCategory(
-            result.merchant != null && !result.merchant.isEmpty() ? result.merchant : text,
+            result.merchant != null && !result.merchant.isEmpty() ? result.merchant : cleanForCat,
             targetMap
         );
         if ("其他".equals(result.category)) {
-            result.category = matchCategory(text, targetMap);
+            result.category = matchCategory(cleanForCat, targetMap);
         }
         result.icon = resolveIcon(result.category);
 
@@ -474,12 +481,18 @@ public class TransactionParser {
 
         String merchant = extractJsonStringField(json, "merchant");
         if (merchant != null && !merchant.trim().isEmpty()) {
-            merged.merchant = merchant.trim();
+            String cleanMerchant = sanitizeDisplayText(merchant);
+            if (cleanMerchant != null) {
+                merged.merchant = cleanMerchant;
+            }
         }
 
         String paymentMethod = extractJsonStringField(json, "paymentMethod");
         if (paymentMethod != null && !paymentMethod.trim().isEmpty()) {
-            merged.paymentMethod = paymentMethod.trim();
+            String cleanPm = sanitizeDisplayText(paymentMethod);
+            if (cleanPm != null) {
+                merged.paymentMethod = cleanPm;
+            }
         }
 
         String date = extractJsonStringField(json, "date");
@@ -490,7 +503,10 @@ public class TransactionParser {
 
         String note = extractJsonStringField(json, "note");
         if (note != null && !note.trim().isEmpty()) {
-            merged.note = note.trim();
+            String cleanNote = sanitizeDisplayText(note);
+            if (cleanNote != null) {
+                merged.note = cleanNote;
+            }
         } else if ((merged.note == null || merged.note.isEmpty()) && merged.merchant != null) {
             merged.note = merged.merchant;
         }
@@ -807,8 +823,8 @@ public class TransactionParser {
     private static String extractMerchantAboveAmount(List<List<TextBox>> rows, int amountRowIndex) {
         for (int r = amountRowIndex - 1; r >= 0 && r >= amountRowIndex - 2; r--) {
             for (TextBox box : rows.get(r)) {
-                String t = box.text.trim();
-                if (t.length() < 2 || t.length() > 28) continue;
+                String t = sanitizeDisplayText(box.text);
+                if (t == null || t.length() < 2 || t.length() > 28) continue;
                 if (isHeaderStopword(t)) continue;
                 if (t.matches("^[\\d.¥￥,+-]+$")) continue;
                 if (t.contains("账单") || t.contains("状态")) continue;
@@ -842,20 +858,39 @@ public class TransactionParser {
         return s == null ? "" : s.trim().replaceAll("[：:]+$", "").trim();
     }
 
+    /**
+     * 清洗展示文本：去除首尾空白和常见界面装饰/导向标点（保留内部引号、括号、连字符如 "快乐"数码 / 7-11 / 卡(8848)）
+     * 纯标点或纯数字返回 null，避免填入垃圾符号
+     */
+    public static String sanitizeDisplayText(String s) {
+        if (s == null) return null;
+        String edgeChars = "[\\s：:>›»→←|·•…—–\\-_=*#~,，.。;；!！?？/\\\\]+";
+        String cleaned = s.replaceAll("^" + edgeChars, "")
+            .replaceAll(edgeChars + "$", "")
+            .trim();
+        if (cleaned.isEmpty()) return null;
+        // 至少包含 1 个中文或英文字母，拒绝纯标点/纯数字
+        if (!cleaned.matches(".*[\\u4e00-\\u9fa5a-zA-Z].*")) {
+            return null;
+        }
+        return cleaned;
+    }
+
     private static String cleanValue(String s) {
-        return s == null ? "" : s.trim().replaceAll("^[：:\\s]+", "").trim();
+        return sanitizeDisplayText(s);
     }
 
     private static boolean isValidFieldValue(String v) {
-        if (v == null || v.isEmpty() || v.length() > 40) return false;
-        if (v.matches("^[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?$")) return false;
-        return !isHeaderStopword(v);
+        String cleaned = sanitizeDisplayText(v);
+        if (cleaned == null || cleaned.length() > 40) return false;
+        if (cleaned.matches("^[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?$")) return false;
+        return !isHeaderStopword(cleaned);
     }
 
     private static String extractPaymentMethodFromText(String text, String[] lines) {
         Matcher m = PAYMENT_KEY_PATTERN.matcher(text);
         if (m.find()) {
-            String val = m.group(1).trim();
+            String val = sanitizeDisplayText(m.group(1));
             if (isValidFieldValue(val)) return val;
         }
         String multi = extractMultilineKeyValue(lines, PAYMENT_METHOD_KEYS);
@@ -866,16 +901,17 @@ public class TransactionParser {
     private static String extractPaymentMethodFallback(String text) {
         Matcher m = PAYMENT_METHOD_FALLBACK_PATTERN.matcher(text);
         if (m.find()) {
-            return m.group(1).trim();
+            return sanitizeDisplayText(m.group(1));
         }
         return null;
     }
 
     private static String normalizePaymentMethod(String method, String packageName) {
-        if (method == null || method.trim().isEmpty()) {
+        String cleaned = sanitizeDisplayText(method);
+        if (cleaned == null) {
             return null;
         }
-        String cleaned = method.trim().replaceAll("\\s+", "");
+        cleaned = cleaned.replaceAll("\\s+", "");
         if ("零钱".equals(cleaned) && "com.tencent.mm".equals(packageName)) {
             return "微信零钱";
         }
@@ -888,19 +924,31 @@ public class TransactionParser {
     // ==================== 纯文本兼容辅助方法 ====================
 
     private static String extractAmount(String text) {
+        String nonPromo = filterPromoLines(text);
+        if (!nonPromo.isEmpty() && !nonPromo.equals(text)) {
+            String amt = extractAmountFromSlice(nonPromo);
+            if (amt != null) return amt;
+        }
+        return extractAmountFromSlice(text);
+    }
+
+    private static String extractAmountFromSlice(String text) {
         Matcher m = AMOUNT_CNY_PATTERN.matcher(text);
         if (m.find()) {
-            return formatAmount(m.group(2));
+            String formatted = formatAmount(m.group(2));
+            if (formatted != null) return formatted;
         }
 
         m = AMOUNT_KEYWORD_PATTERN.matcher(text);
         if (m.find()) {
-            return formatAmount(m.group(2));
+            String formatted = formatAmount(m.group(2));
+            if (formatted != null) return formatted;
         }
 
         m = AMOUNT_SIGNED_PATTERN.matcher(text);
         if (m.find()) {
-            return formatAmount(m.group(2));
+            String formatted = formatAmount(m.group(2));
+            if (formatted != null) return formatted;
         }
 
         m = AMOUNT_GENERIC_PATTERN.matcher(text);
@@ -917,20 +965,37 @@ public class TransactionParser {
         return bestAmount != null ? formatAmount(bestAmount) : null;
     }
 
+    private static String detectPrimaryAmountSign(String text) {
+        Matcher m = AMOUNT_CNY_PATTERN.matcher(text);
+        if (m.find() && m.group(1) != null) {
+            return m.group(1);
+        }
+        m = AMOUNT_SIGNED_PATTERN.matcher(text);
+        if (m.find()) {
+            String before = text.substring(Math.max(0, m.start() - 8), m.start());
+            if (!before.contains("优惠") && !before.contains("立减") && !before.contains("满减") && !before.contains("抵扣")) {
+                return m.group(1);
+            }
+        }
+        return null;
+    }
+
     private static String formatAmount(String amount) {
+        if (amount == null) return null;
         try {
-            double val = Double.parseDouble(amount.replace(",", ""));
+            double val = Double.parseDouble(amount.replace(",", "").trim());
+            if (val <= 0 || !Double.isFinite(val)) return null;
             return String.format(Locale.US, "%.2f", val);
         } catch (NumberFormatException e) {
-            return amount;
+            return null;
         }
     }
 
     private static String extractMerchant(String text) {
         Matcher m = MERCHANT_PATTERN.matcher(text);
         if (m.find()) {
-            String merchant = m.group(1).trim().replaceAll("[\\s\\n]+", "");
-            if (merchant.length() > 1 && merchant.length() <= 30 && !isHeaderStopword(merchant)) {
+            String merchant = sanitizeDisplayText(m.group(1).replaceAll("[\\s\\n]+", ""));
+            if (merchant != null && merchant.length() > 1 && merchant.length() <= 30 && !isHeaderStopword(merchant)) {
                 return merchant;
             }
         }
@@ -987,9 +1052,62 @@ public class TransactionParser {
             .replace("收款商户", "")
             .replace("收款账户", "")
             .replace("收款人", "")
+            .replace("收款码", "")
+            .replace("收款小账本", "")
+            .replace("商家已收款", "")
+            .replace("商户已收款", "")
             .replace("申请退款", "")
             .replace("可申请退款", "")
-            .replace("退款说明", "");
+            .replace("退款说明", "")
+            .replace("退款保障", "")
+            .replace("无理由退款", "")
+            .replace("极速退款", "")
+            .replace("退货退款说明", "")
+            .replace("提现免手续费", "")
+            .replace("免费提现", "")
+            .replace("提现券", "")
+            .replace("提现额度", "")
+            .replace("余额宝收益", "")
+            .replace("零钱通收益", "")
+            .replace("七日年化收益", "")
+            .replace("年化收益", "")
+            .replace("昨日收益", "")
+            .replace("消费返还", "")
+            .replace("积分返还", "")
+            .replace("积分到账", "")
+            .replace("已转入商户", "")
+            .replace("已转入商家", "")
+            .replace("转入零钱通", "")
+            .replace("领红包", "")
+            .replace("立减红包", "")
+            .replace("红包抵扣", "")
+            .replace("支付得红包", "")
+            .replace("消费红包", "");
+    }
+
+    private static String filterPromoLines(String text) {
+        if (text == null || text.isEmpty()) return "";
+        String[] promoTokens = {
+            "领红包", "红包抵扣", "立减红包", "支付得红包", "消费红包",
+            "免费提现", "提现券", "提现免手续费", "余额宝", "七日年化",
+            "广告", "最高可领", "积分", "提额", "无理由退款", "退款保障"
+        };
+        StringBuilder sb = new StringBuilder();
+        for (String line : text.split("\\n")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) continue;
+            boolean isPromo = false;
+            for (String token : promoTokens) {
+                if (trimmed.contains(token)) {
+                    isPromo = true;
+                    break;
+                }
+            }
+            if (isPromo) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(trimmed);
+        }
+        return sb.toString();
     }
 
     private static boolean containsStrongIncomeKeyword(String text) {
@@ -1027,8 +1145,8 @@ public class TransactionParser {
             return false;
         }
         String[] incomeKeywords = {
-            "收入", "到账", "进账", "收款", "工资", "奖金", "利息", "收益",
-            "报销", "退款", "返还", "提取", "提现", "转入", "存入"
+            "收入", "进账", "工资", "奖金", "发薪", "报销",
+            "利息", "收益", "退款", "收款"
         };
         for (String keyword : incomeKeywords) {
             if (sanitized.contains(keyword)) return true;
@@ -1048,17 +1166,17 @@ public class TransactionParser {
     }
 
     private static String generateNote(String text, String merchant) {
-        if (merchant != null && !merchant.isEmpty()) {
-            return merchant;
+        String cleanMerchant = sanitizeDisplayText(merchant);
+        if (cleanMerchant != null) {
+            return cleanMerchant;
         }
         String[] lines = text.split("\\n");
         for (String line : lines) {
-            line = line.trim();
-            if (line.length() < 2 || line.length() > 30) continue;
-            if (line.matches("^[\\d.¥￥,+-]+$")) continue;
-            if (STATUS_BAR_NOISE.matcher(line).find()) continue;
-            if (isHeaderStopword(line)) continue;
-            return line;
+            String cleaned = sanitizeDisplayText(line);
+            if (cleaned == null || cleaned.length() < 2 || cleaned.length() > 30) continue;
+            if (STATUS_BAR_NOISE.matcher(cleaned).find()) continue;
+            if (isHeaderStopword(cleaned)) continue;
+            return cleaned;
         }
         return "";
     }

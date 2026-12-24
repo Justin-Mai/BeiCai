@@ -168,4 +168,28 @@ public class TransactionParserTest {
         assertEquals("打车回家", merged.note);
         assertEquals("local_gemma", merged.source);
     }
+
+    @Test
+    public void stripsLeadingTrailingPunctuationAndRejectsPureSymbols() {
+        String text = "付款成功\n---\n···\n>>\n收款方：星巴克咖啡 >\n付款方式：花呗 ›\n¥28.00";
+        TransactionParser.ParseResult res = TransactionParser.parse(text);
+        assertEquals("expense", res.type);
+        assertEquals("28.00", res.amount);
+        assertEquals("星巴克咖啡", res.merchant);
+        assertEquals("星巴克咖啡", res.note);
+        assertEquals("花呗", res.paymentMethod);
+
+        String onlyNoiseNote = "---\n···\n>>\n:::";
+        TransactionParser.ParseResult noiseRes = TransactionParser.parse(onlyNoiseNote);
+        assertEquals("", noiseRes.note);
+    }
+
+    @Test
+    public void promoAndWalletTextDoNotMisclassifyExpenseTypeOrCategory() {
+        String text = "老乡鸡\n-28.00\n商家已收款\n零钱钱包\n红包抵扣¥2.00\n免费提现\n余额宝七日年化收益\n7天无理由退款";
+        TransactionParser.ParseResult res = TransactionParser.parse(text);
+        assertEquals("expense", res.type);
+        assertEquals("28.00", res.amount);
+        assertEquals("餐饮", res.category);
+    }
 }
