@@ -169,6 +169,10 @@ export function renderAssets() {
 }
 
 function setupAssetEventListeners() {
+    // 所有事件只需绑定一次
+    if (assetEventsBound) return;
+    assetEventsBound = true;
+
     const accountList = document.getElementById('accountList');
     if (accountList) {
         accountList.onclick = (e) => {
@@ -186,10 +190,6 @@ function setupAssetEventListeners() {
             openAssetModal();
         };
     }
-
-    // 以下事件只需绑定一次
-    if (assetEventsBound) return;
-    assetEventsBound = true;
 
     const closeBtn = document.getElementById('closeAssetDetails');
     if (closeBtn) {
