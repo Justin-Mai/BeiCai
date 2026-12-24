@@ -178,16 +178,17 @@ export function createKeypadController() {
             const lastOpIdx = findLastBinaryOperatorIndex(currentAmount);
             if (lastOpIdx !== -1 && lastOpIdx === currentAmount.length - 1) {
                 currentAmount = currentAmount.slice(0, -1);
-            } else if (hasBinaryOperator(currentAmount)) {
-                // 式子里已有二元运算符（如 10+5 或 -5+2），先结算
-                this.evaluateMath();
             }
 
             // 若当前仅剩孤立负号，避免拼出 "-+"
             if (currentAmount === '-') {
                 currentAmount = '0';
             }
-            currentAmount += op;
+
+            // 限制表达式总长度避免溢出显示区域
+            if (currentAmount.length < 40) {
+                currentAmount += op;
+            }
             return currentAmount;
         },
 

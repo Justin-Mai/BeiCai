@@ -77,6 +77,20 @@ test('负数结果继续输入运算符和数字不出错', () => {
     assert.equal(kp.getCurrentAmount(), '0');
 });
 
+test('多运算符表达式保留完整算式并按乘优先于加减结算', () => {
+    const kp = createKeypadController();
+    kp.handleNumKey('1');
+    kp.handleNumKey('0');
+    kp.handleOperator('+');
+    kp.handleNumKey('2');
+    kp.handleOperator('×');
+    kp.handleNumKey('3');
+    assert.equal(kp.getCurrentAmount(), '10+2*3');
+    assert.equal(kp.getDisplayAmount(), '10+2×3');
+    kp.evaluateMath();
+    assert.equal(kp.getCurrentAmount(), '16');
+});
+
 test('替换连续运算符与清空操作', () => {
     const kp = createKeypadController();
     kp.handleNumKey('8');
