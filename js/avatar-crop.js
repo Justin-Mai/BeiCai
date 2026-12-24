@@ -12,6 +12,9 @@ let dragStartX = 0;
 let dragStartY = 0;
 let imgStartX = 0;
 let imgStartY = 0;
+let isPinching = false;
+let pinchStartDist = 0;
+let pinchStartScale = 1;
 let canvasWidth = 0;
 let canvasHeight = 0;
 let circleSize = 250;
@@ -108,7 +111,7 @@ function openCropModal() {
         canvas.height = canvasHeight * dpr;
         canvas.style.width = canvasWidth + 'px';
         canvas.style.height = canvasHeight + 'px';
-        ctx.scale(dpr, dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
         // 让圆形裁剪区域自适应
         circleSize = Math.min(canvasWidth, canvasHeight) * 0.7;
@@ -149,6 +152,10 @@ function cropImage() {
     outCtx.arc(outSize / 2, outSize / 2, outSize / 2, 0, Math.PI * 2);
     outCtx.clip();
 
+    // JPEG 不支持透明通道，先填白底避免透明/留白区域变黑
+    outCtx.fillStyle = '#ffffff';
+    outCtx.fillRect(0, 0, outSize, outSize);
+
     // 计算源区域：从 canvas 中心的圆形区域映射到输出
     const centerX = canvasWidth / 2;
     const centerY = canvasHeight / 2;
@@ -164,21 +171,73 @@ function cropImage() {
     return outCanvas.toDataURL('image/jpeg', 0.8);
 }
 
-// 触摸事件
+function getTouchDistance(t1, t2) {
+    const dx = t1.clientX - t2.clientX;
+    const dy = t1.clientY - t2.clientY;
+    return Math.hypot(dx, dy);
+}
+
+function getTouchMidpoint(t1, t2) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+        x: (t1.clientX + t2.clientX) / 2 - rect.left,
+        y: (t1.clientY + t2.clientY) / 2 - rect.top
+    };
+}
+
+function applyScaleAround(newScale, cx, cy) {
+    if (!img || newScale <= 0) return;
+    const minScale = circleSize / Math.max(img.width, img.height) * 0.5;
+    const maxScale = circleSize / Math.min(img.width, img.height) * 3;
+    const clamped = Math.min(maxScale, Math.max(minScale, newScale));
+    if (clamped === imgScale) return;
+
+    const factor = clamped / imgScale;
+    imgX = cx - (cx - imgX) * factor;
+    imgY = cy - (cy - imgY) * factor;
+    imgScale = clamped;
+    drawCanvas();
+}
+
+// 触摸事件（支持单指拖动 + 双指捏合缩放）
 function onTouchStart(e) {
     e.preventDefault();
-    const touch = e.touches[0];
-    startDrag(touch.clientX, touch.clientY);
+    if (e.touches.length >= 2) {
+        isDragging = false;
+        isPinching = true;
+        pinchStartDist = getTouchDistance(e.touches[0], e.touches[1]) || 1;
+        pinchStartScale = imgScale;
+    } else if (e.touches.length === 1) {
+        isPinching = false;
+        const touch = e.touches[0];
+        startDrag(touch.clientX, touch.clientY);
+    }
 }
 
 function onTouchMove(e) {
     e.preventDefault();
-    const touch = e.touches[0];
-    doDrag(touch.clientX, touch.clientY);
+    if (e.touches.length >= 2 && isPinching) {
+        const dist = getTouchDistance(e.touches[0], e.touches[1]);
+        const mid = getTouchMidpoint(e.touches[0], e.touches[1]);
+        if (pinchStartDist > 0) {
+            applyScaleAround(pinchStartScale * (dist / pinchStartDist), mid.x, mid.y);
+        }
+    } else if (e.touches.length === 1 && isDragging) {
+        const touch = e.touches[0];
+        doDrag(touch.clientX, touch.clientY);
+    }
 }
 
-function onTouchEnd() {
-    isDragging = false;
+function onTouchEnd(e) {
+    if (e.touches && e.touches.length === 1) {
+        // 双指抬起一指时平滑切换为单指拖动，避免位置跳变
+        isPinching = false;
+        const touch = e.touches[0];
+        startDrag(touch.clientX, touch.clientY);
+    } else if (!e.touches || e.touches.length === 0) {
+        isDragging = false;
+        isPinching = false;
+    }
 }
 
 // 鼠标事件
@@ -197,21 +256,7 @@ function onMouseUp() {
 function onWheel(e) {
     e.preventDefault();
     const delta = e.deltaY > 0 ? 0.9 : 1.1;
-    const newScale = imgScale * delta;
-
-    // 限制缩放范围
-    const minScale = circleSize / Math.max(img.width, img.height) * 0.5;
-    const maxScale = circleSize / Math.min(img.width, img.height) * 3;
-    if (newScale < minScale || newScale > maxScale) return;
-
-    // 以 canvas 中心为缩放中心
-    const cx = canvasWidth / 2;
-    const cy = canvasHeight / 2;
-    imgX = cx - (cx - imgX) * delta;
-    imgY = cy - (cy - imgY) * delta;
-    imgScale = newScale;
-
-    drawCanvas();
+    applyScaleAround(imgScale * delta, canvasWidth / 2, canvasHeight / 2);
 }
 
 function startDrag(clientX, clientY) {
