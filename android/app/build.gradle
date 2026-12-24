@@ -1,5 +1,18 @@
 apply plugin: 'com.android.application'
 
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def releaseStorePath = keystoreProperties.getProperty('storeFile') ?: System.getenv('BEICAI_KEYSTORE_PATH')
+def releaseStorePassword = keystoreProperties.getProperty('storePassword') ?: System.getenv('BEICAI_KEYSTORE_PASSWORD')
+def releaseKeyAlias = keystoreProperties.getProperty('keyAlias') ?: System.getenv('BEICAI_KEY_ALIAS')
+def releaseKeyPassword = keystoreProperties.getProperty('keyPassword') ?: System.getenv('BEICAI_KEY_PASSWORD')
+def releaseStoreFile = releaseStorePath ? rootProject.file(releaseStorePath) : null
+def hasReleaseSigning = releaseStoreFile != null && releaseStoreFile.exists() &&
+    releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
 android {
     namespace = "com.beicai.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -18,17 +31,17 @@ android {
     }
     signingConfigs {
         release {
-            if (file('beicai.keystore').exists()) {
-                storeFile file('beicai.keystore')
-                storePassword 'beicai123'
-                keyAlias 'beicai'
-                keyPassword 'beicai123'
+            if (hasReleaseSigning) {
+                storeFile releaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
     buildTypes {
         release {
-            if (file('beicai.keystore').exists()) {
+            if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
             } else {
                 signingConfig signingConfigs.debug

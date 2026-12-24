@@ -12,3 +12,6 @@ android/capacitor-cordova-android-plugins/build/
 *.apk
 *.aab
 *.keystore
+/beicai
+keystore.properties
+android/keystore.properties
