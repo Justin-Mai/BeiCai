@@ -25,8 +25,6 @@ public class AutoBookAccessibilityService extends AccessibilityService {
     private static final AtomicReference<Bitmap> screenshotResult = new AtomicReference<>(null);
     private static final AtomicReference<String> screenshotError = new AtomicReference<>(null);
     private static CountDownLatch screenshotLatch;
-    // 预截图缓存（在 App 切到前台之前捕获）
-    private static final AtomicReference<Bitmap> preCaptureBitmap = new AtomicReference<>(null);
 
     @Override
     public void onServiceConnected() {
@@ -58,71 +56,16 @@ public class AutoBookAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * 在 App 切到前台之前预先截图
-     * 由 MainActivity.handleIntent 在处理 ACTION_AUTO_ADD 时调用
+     * 将 Hardware Bitmap 安全转换为 ARGB_8888 软件位图，避免部分机型裁剪或传入 ML Kit 崩溃
      */
-    public static void captureBeforeForeground() {
-        // 清除之前的预截图
-        Bitmap old = preCaptureBitmap.getAndSet(null);
-        if (old != null && !old.isRecycled()) {
-            old.recycle();
+    private static Bitmap toSoftwareBitmap(Bitmap bitmap) {
+        if (bitmap == null) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.getConfig() == Bitmap.Config.HARDWARE) {
+            Bitmap software = bitmap.copy(Bitmap.Config.ARGB_8888, false);
+            bitmap.recycle();
+            return software;
         }
-
-        if (instance == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return;
-        }
-
-        Handler mainHandler = new Handler(Looper.getMainLooper());
-        mainHandler.post(() -> {
-            try {
-                instance.takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    instance.getMainExecutor(),
-                    new TakeScreenshotCallback() {
-                        @Override
-                        public void onSuccess(ScreenshotResult result) {
-                            try {
-                                Bitmap bitmap = Bitmap.wrapHardwareBuffer(
-                                    result.getHardwareBuffer(), result.getColorSpace()
-                                );
-                                result.getHardwareBuffer().close();
-                                if (bitmap != null) {
-                                    // 裁剪掉顶部状态栏区域（约 5% 高度）
-                                    int statusBarHeight = bitmap.getHeight() / 20;
-                                    if (statusBarHeight > 0 && statusBarHeight < bitmap.getHeight()) {
-                                        Bitmap cropped = Bitmap.createBitmap(
-                                            bitmap, 0, statusBarHeight,
-                                            bitmap.getWidth(), bitmap.getHeight() - statusBarHeight
-                                        );
-                                        bitmap.recycle();
-                                        preCaptureBitmap.set(cropped);
-                                    } else {
-                                        preCaptureBitmap.set(bitmap);
-                                    }
-                                    Log.i(TAG, "预截图成功");
-                                }
-                            } catch (Exception e) {
-                                Log.e(TAG, "预截图处理失败", e);
-                            }
-                        }
-
-                        @Override
-                        public void onFailure(int errorCode) {
-                            Log.w(TAG, "预截图失败，错误码: " + errorCode);
-                        }
-                    }
-                );
-            } catch (Exception e) {
-                Log.e(TAG, "调用预截图失败", e);
-            }
-        });
-    }
-
-    /**
-     * 获取预截图（获取后清空引用，由调用方负责回收）
-     */
-    public static Bitmap getPreCapturedBitmap() {
-        return preCaptureBitmap.getAndSet(null);
+        return bitmap;
     }
 
     /**
@@ -155,11 +98,11 @@ public class AutoBookAccessibilityService extends AccessibilityService {
                         @Override
                         public void onSuccess(ScreenshotResult result) {
                             try {
-                                Bitmap bitmap = Bitmap.wrapHardwareBuffer(
+                                Bitmap hardware = Bitmap.wrapHardwareBuffer(
                                     result.getHardwareBuffer(), result.getColorSpace()
                                 );
                                 result.getHardwareBuffer().close();
-                                screenshotResult.set(bitmap);
+                                screenshotResult.set(toSoftwareBitmap(hardware));
                             } catch (Exception e) {
                                 screenshotError.set("处理截图失败: " + e.getMessage());
                             } finally {

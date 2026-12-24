@@ -11,6 +11,9 @@ import android.os.Looper;
 import android.util.Log;
 import android.widget.Toast;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 /**
  * 透明Activity - 接收"自动记"按钮点击，延迟截图后打开贝才
  */
@@ -76,30 +79,47 @@ public class AutoBookReceiver extends Activity {
         ocrService.recognize(finalScreenshot, new OcrService.OcrCallback() {
             @Override
             public void onSuccess(String text) {
-                finalScreenshot.recycle();
-                Log.d(TAG, "OCR成功");
+                try {
+                    Log.d(TAG, "OCR成功");
+                    TransactionParser.ParseResult parsed = TransactionParser.parse(text);
 
-                TransactionParser.ParseResult parsed = TransactionParser.parse(text);
+                    JSONObject obj = new JSONObject();
+                    obj.put("amount", parsed.amount != null ? parsed.amount : "");
+                    obj.put("type", parsed.type != null ? parsed.type : "expense");
+                    obj.put("category", parsed.category != null ? parsed.category : "其他");
+                    obj.put("icon", parsed.icon != null ? parsed.icon : "ellipsis-horizontal-outline");
+                    obj.put("merchant", parsed.merchant != null ? parsed.merchant : "");
+                    obj.put("note", parsed.note != null ? parsed.note : "");
+                    obj.put("date", parsed.date != null ? parsed.date : "");
+                    obj.put("confidence", parsed.confidence);
 
-                String resultJson = "{\"amount\":\"" + (parsed.amount != null ? parsed.amount : "") + "\"," +
-                    "\"type\":\"" + parsed.type + "\"," +
-                    "\"category\":\"" + parsed.category + "\"," +
-                    "\"icon\":\"" + parsed.icon + "\"," +
-                    "\"merchant\":\"" + (parsed.merchant != null ? parsed.merchant : "") + "\"," +
-                    "\"note\":\"" + (parsed.note != null ? parsed.note : "") + "\"," +
-                    "\"date\":\"" + parsed.date + "\"," +
-                    "\"confidence\":" + parsed.confidence + "}";
-
-                Log.d(TAG, "解析结果: " + resultJson);
-                saveResultAndOpen(resultJson);
+                    String resultJson = obj.toString();
+                    Log.d(TAG, "解析结果: " + resultJson);
+                    saveResultAndOpen(resultJson);
+                } catch (JSONException e) {
+                    Log.e(TAG, "构建解析结果JSON失败", e);
+                    runOnUiThread(() -> Toast.makeText(AutoBookReceiver.this, "解析失败，请重试", Toast.LENGTH_SHORT).show());
+                    openMainActivity(null);
+                } finally {
+                    if (!finalScreenshot.isRecycled()) {
+                        finalScreenshot.recycle();
+                    }
+                    ocrService.close();
+                }
             }
 
             @Override
             public void onError(String error) {
-                finalScreenshot.recycle();
-                Log.e(TAG, "OCR失败: " + error);
-                runOnUiThread(() -> Toast.makeText(AutoBookReceiver.this, "识别失败，请重试", Toast.LENGTH_SHORT).show());
-                openMainActivity(null);
+                try {
+                    Log.e(TAG, "OCR失败: " + error);
+                    runOnUiThread(() -> Toast.makeText(AutoBookReceiver.this, "识别失败，请重试", Toast.LENGTH_SHORT).show());
+                    openMainActivity(null);
+                } finally {
+                    if (!finalScreenshot.isRecycled()) {
+                        finalScreenshot.recycle();
+                    }
+                    ocrService.close();
+                }
             }
         });
     }

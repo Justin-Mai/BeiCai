@@ -33,6 +33,16 @@ public class AutoBookPlugin extends Plugin {
         ocrService = new OcrService();
     }
 
+    @Override
+    protected void handleOnDestroy() {
+        super.handleOnDestroy();
+        if (ocrService != null) {
+            ocrService.close();
+            ocrService = null;
+        }
+        executor.shutdown();
+    }
+
     /**
      * 主方法：自动记账
      * 检查权限 → 截图 → OCR → 解析 → 返回结果
@@ -63,25 +73,18 @@ public class AutoBookPlugin extends Plugin {
         call.setKeepAlive(true);
         executor.execute(() -> {
             try {
-                // 优先使用预截图
-                Bitmap screenshot = AutoBookAccessibilityService.getPreCapturedBitmap();
-
-                if (screenshot == null) {
-                    Log.d(TAG, "预截图不可用，实时截图");
-                    screenshot = AutoBookAccessibilityService.takeScreenshotSync(10);
-                    if (screenshot != null) {
-                        int statusBarHeight = screenshot.getHeight() / 20;
-                        if (statusBarHeight > 0 && statusBarHeight < screenshot.getHeight()) {
-                            Bitmap cropped = Bitmap.createBitmap(
-                                screenshot, 0, statusBarHeight,
-                                screenshot.getWidth(), screenshot.getHeight() - statusBarHeight
-                            );
-                            screenshot.recycle();
-                            screenshot = cropped;
-                        }
+                // 实时截取屏幕（已由无障碍服务转为 ARGB_8888 软件位图）
+                Bitmap screenshot = AutoBookAccessibilityService.takeScreenshotSync(10);
+                if (screenshot != null) {
+                    int statusBarHeight = screenshot.getHeight() / 20;
+                    if (statusBarHeight > 0 && statusBarHeight < screenshot.getHeight()) {
+                        Bitmap cropped = Bitmap.createBitmap(
+                            screenshot, 0, statusBarHeight,
+                            screenshot.getWidth(), screenshot.getHeight() - statusBarHeight
+                        );
+                        screenshot.recycle();
+                        screenshot = cropped;
                     }
-                } else {
-                    Log.d(TAG, "使用预截图");
                 }
 
                 if (screenshot == null) {
@@ -89,6 +92,16 @@ public class AutoBookPlugin extends Plugin {
                     ret.put("success", false);
                     ret.put("error", "screenshot_failed");
                     ret.put("message", "截图失败。请先打开支付页面，再从通知栏点击「自动记」。");
+                    call.resolve(ret);
+                    return;
+                }
+
+                if (ocrService == null) {
+                    screenshot.recycle();
+                    JSObject ret = new JSObject();
+                    ret.put("success", false);
+                    ret.put("error", "ocr_unavailable");
+                    ret.put("message", "OCR 服务不可用，请重试");
                     call.resolve(ret);
                     return;
                 }
