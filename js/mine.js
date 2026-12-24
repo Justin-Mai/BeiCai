@@ -1088,6 +1088,8 @@ function setupMineEvents() {
     }
 }
 
+let aiGuideEventsBound = false;
+
 /**
  * 更新 AI 记引导区域
  */
@@ -1111,6 +1113,9 @@ export async function updateAiGuideSection() {
     header.style.opacity = '1';
     header.style.pointerEvents = 'auto';
 
+    if (aiGuideEventsBound) return;
+    aiGuideEventsBound = true;
+
     // 点击打开弹窗
     header.onclick = () => {
         if (modal) modal.classList.add('active');
@@ -1129,26 +1134,35 @@ export async function updateAiGuideSection() {
     }
 
     // 点击跳转到无障碍设置
-    document.getElementById('guideAccessibility').onclick = async () => {
-        modal.classList.remove('active');
-        if (window.Capacitor?.Plugins?.AutoBook) {
-            try { await window.Capacitor.Plugins.AutoBook.openAccessibilitySettings(); } catch (e) {}
-        }
-    };
+    const accEl = document.getElementById('guideAccessibility');
+    if (accEl) {
+        accEl.onclick = async () => {
+            if (modal) modal.classList.remove('active');
+            if (window.Capacitor?.Plugins?.AutoBook) {
+                try { await window.Capacitor.Plugins.AutoBook.openAccessibilitySettings(); } catch (e) {}
+            }
+        };
+    }
 
     // 点击跳转到应用详情设置（自启动管理）
-    document.getElementById('guideAutoStart').onclick = async () => {
-        if (window.Capacitor?.Plugins?.AutoBook) {
-            try { await window.Capacitor.Plugins.AutoBook.openAppSettings(); } catch (e) {}
-        }
-    };
+    const autoStartEl = document.getElementById('guideAutoStart');
+    if (autoStartEl) {
+        autoStartEl.onclick = async () => {
+            if (window.Capacitor?.Plugins?.AutoBook) {
+                try { await window.Capacitor.Plugins.AutoBook.openAppSettings(); } catch (e) {}
+            }
+        };
+    }
 
     // 点击跳转到应用详情设置（权限管理）
-    document.getElementById('guideAppManage').onclick = async () => {
-        if (window.Capacitor?.Plugins?.AutoBook) {
-            try { await window.Capacitor.Plugins.AutoBook.openAppSettings(); } catch (e) {}
-        }
-    };
+    const appManageEl = document.getElementById('guideAppManage');
+    if (appManageEl) {
+        appManageEl.onclick = async () => {
+            if (window.Capacitor?.Plugins?.AutoBook) {
+                try { await window.Capacitor.Plugins.AutoBook.openAppSettings(); } catch (e) {}
+            }
+        };
+    }
 }
 
 /** 更新弹窗中无障碍权限的状态 */
@@ -1186,6 +1200,7 @@ function updateAiToggleState() {
         aiSwitch.checked = false;
         setAiEnabled(false);
     }
+    updateAiGuideSection();
 }
 
 // ==================== 账本管理 ====================
@@ -1406,14 +1421,15 @@ function setupLedgerModal() {
             return;
         }
 
+        const isNewLedger = !editingLedgerId;
         ledgerEditModal.classList.remove('active');
         editingLedgerId = null;
 
         // 刷新账本列表
         renderLedgerList();
 
-        // 如果是新建账本，自动切换到新账本
-        if (!editingLedgerId) {
+        // 仅在新建账本时自动切换到新账本
+        if (isNewLedger) {
             setActiveBookId(ledger.id);
             updateActiveBookName();
             window.dispatchEvent(new CustomEvent('book-changed'));

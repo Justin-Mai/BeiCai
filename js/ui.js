@@ -5,10 +5,10 @@ import { openMonthPicker, openDatePicker } from './date-picker.js';
 import { escapeHtml } from './utils.js';
 
 let currentIconName = "restaurant-outline";
-let currentAmount = "0";
 let currentType = "expense";
 let currentCategory = "餐饮";
 let editingId = null;
+let editingTx = null;
 let keypadDateValue = ''; // 记账键盘选择的完整日期 YYYY-MM-DD
 
 const keypadController = createKeypadController();
@@ -80,6 +80,7 @@ export function openIconPicker(onSelect) {
 
     document.getElementById('iconPickCancelBtn').onclick = () => {
         container.innerHTML = '';
+        if (onSelect) onSelect(null);
     };
 }
 
@@ -87,15 +88,13 @@ async function handleAddCustomCategory(type) {
     const name = await showPrompt('输入分类名称：', '', '新增分类');
     if (!name || !name.trim()) return;
 
-    let selectedIcon = type === 'expense' ? 'pricetag-outline' : 'cash-outline';
-
-    // 打开图标选择器
-    await new Promise(resolve => {
+    // 打开图标选择器，用户取消时中止新增
+    const selectedIcon = await new Promise(resolve => {
         openIconPicker((icon) => {
-            selectedIcon = icon;
-            resolve();
+            resolve(icon);
         });
     });
+    if (!selectedIcon) return;
 
     addCustomCategory(type, { icon: selectedIcon, name: name.trim() });
     renderCategoryGrids();
@@ -201,10 +200,6 @@ export function setupScrollMonthSwitch(onMonthChange) {
 
         displayYear.textContent = year;
         displayMonth.textContent = `${mm}月`;
-
-        // 更新原生日期选择器的值
-        const dateInput = document.getElementById('nativeDateInput');
-        if (dateInput) dateInput.value = newMonth;
 
         showIndicator(direction === 'next' ? `${year}年${mm}月 ↓` : `${year}年${mm}月 ↑`);
         onMonthChange(newMonth);
@@ -412,6 +407,7 @@ function closeModal() {
         if(typeToggle) typeToggle.style.visibility = 'visible';
         keypadController.reset();
         editingId = null;
+        editingTx = null;
         if(noteInput) noteInput.value = '';
         updateAmountDisplay();
     }, 300);
@@ -574,7 +570,9 @@ export function initModal(onSave, onDelete) {
         let dateVal = getKeypadDateValue();
 
         const txId = editingId || Date.now();
+        const baseTx = editingTx ? { ...editingTx } : {};
         const newTx = {
+            ...baseTx,
             id: txId,
             type: currentType,
             title: currentCategory,
@@ -602,6 +600,7 @@ export function initModal(onSave, onDelete) {
             updateAmountDisplay();
             if(noteInput) noteInput.value = '';
             editingId = null;
+            editingTx = null;
         }
     };
 
@@ -617,11 +616,12 @@ export function initModal(onSave, onDelete) {
 
     const keyDeleteTxButton = document.getElementById('keyDeleteTxButton');
     if (keyDeleteTxButton) {
-        keyDeleteTxButton.addEventListener('click', () => {
-            if (editingId) {
-                if (deleteCallback) deleteCallback(editingId);
-                closeModal();
-            }
+        keyDeleteTxButton.addEventListener('click', async () => {
+            if (!editingId) return;
+            const confirmed = await showConfirm('确定要删除这条记账记录吗？');
+            if (!confirmed) return;
+            if (deleteCallback) deleteCallback(editingId);
+            closeModal();
         });
     }
 
@@ -639,6 +639,7 @@ export function initModal(onSave, onDelete) {
 
 export function openModalForNew(prefill) {
     editingId = null;
+    editingTx = null;
     keypadController.reset();
 
     const typeBtns = document.querySelectorAll('.type-btn');
@@ -747,6 +748,7 @@ export function openModalForNew(prefill) {
 
 export function openModalForEdit(tx) {
     editingId = tx.id;
+    editingTx = tx;
     keypadDateValue = tx.date;
     keypadController.setAmount(tx.amount.toString());
     currentType = tx.type;
