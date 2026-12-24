@@ -78,6 +78,22 @@ export function getLocalDateCompact(date = new Date()) {
 }
 
 /**
+ * 统一渲染图标：本地品牌图片路径（picture/... 或 .svg/.png）渲染为 <img>，否则渲染为 <ion-icon>
+ * @param {string} icon
+ * @param {string} [fallback='card-outline']
+ * @param {string} [extraClass='']
+ * @returns {string}
+ */
+export function renderIconHtml(icon, fallback = 'card-outline', extraClass = '') {
+    const iconStr = (icon || fallback || '').trim();
+    if (iconStr && (iconStr.startsWith('picture/') || /\.(svg|png|jpe?g|webp)$/i.test(iconStr))) {
+        const cls = extraClass ? `asset-brand-icon ${escapeHtml(extraClass)}` : 'asset-brand-icon';
+        return `<img class="${cls}" src="${escapeHtml(iconStr)}" alt="" draggable="false">`;
+    }
+    return `<ion-icon name="${escapeHtml(iconStr || fallback)}"></ion-icon>`;
+}
+
+/**
  * 计算 ISO 8601 周数及所属 ISO 年份（注意跨年周：如 2025-12-29 属于 2026 年第 1 周）
  * @param {Date} d
  * @returns {{ year: number, week: number }}

@@ -6,7 +6,8 @@ import {
     formatLocalDate,
     formatLocalYearMonth,
     getLocalDateCompact,
-    getISOWeekInfo
+    getISOWeekInfo,
+    renderIconHtml
 } from '../js/utils.js';
 
 test('escapeHtml 转义全部 HTML 危险字符', () => {
@@ -51,4 +52,27 @@ test('getISOWeekInfo 正确处理跨年周数与 ISO 年份', () => {
     assert.deepEqual(getISOWeekInfo(parseLocalDate('2024-12-30')), { year: 2025, week: 1 });
     // 2020-12-31 (周四) 所属 ISO 周为 2020 年第 53 周
     assert.deepEqual(getISOWeekInfo(parseLocalDate('2020-12-31')), { year: 2020, week: 53 });
+});
+
+test('renderIconHtml 区分本地品牌 SVG 图片与 Ionicons 并转义属性', () => {
+    assert.equal(
+        renderIconHtml('picture/icons/cmb.svg'),
+        '<img class="asset-brand-icon" src="picture/icons/cmb.svg" alt="" draggable="false">'
+    );
+    assert.equal(
+        renderIconHtml('picture/icons/icbc.svg', 'card-outline', 'mini'),
+        '<img class="asset-brand-icon mini" src="picture/icons/icbc.svg" alt="" draggable="false">'
+    );
+    assert.equal(
+        renderIconHtml('wallet-outline'),
+        '<ion-icon name="wallet-outline"></ion-icon>'
+    );
+    assert.equal(
+        renderIconHtml('', 'card-outline'),
+        '<ion-icon name="card-outline"></ion-icon>'
+    );
+    assert.equal(
+        renderIconHtml('bad"name'),
+        '<ion-icon name="bad&quot;name"></ion-icon>'
+    );
 });

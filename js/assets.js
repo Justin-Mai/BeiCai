@@ -1,31 +1,31 @@
 import { loadAccounts, getAssetsSummary, loadTransactions, saveAccount, deleteAccount, saveTransaction } from './store.js';
 import { showAlert, showConfirm, showPrompt } from './dialog.js';
 import { openMonthPicker } from './date-picker.js';
-import { escapeHtml } from './utils.js';
+import { escapeHtml, renderIconHtml } from './utils.js';
 
 /**
- * 资产类型预设配置（黑白配色，使用品牌图标）
+ * 资产类型预设配置（黑白配色，优先使用真实银行与支付品牌 SVG 图标）
  */
 export const ASSET_PRESETS = {
     bank: [
-        { name: '招商银行', icon: 'card-outline' },
-        { name: '工商银行', icon: 'business-outline' },
-        { name: '建设银行', icon: 'storefront-outline' },
-        { name: '农业银行', icon: 'leaf-outline' },
-        { name: '中国银行', icon: 'globe-outline' },
-        { name: '交通银行', icon: 'boat-outline' },
-        { name: '浦发银行', icon: 'diamond-outline' },
-        { name: '民生银行', icon: 'people-outline' },
-        { name: '兴业银行', icon: 'flash-outline' },
-        { name: '光大银行', icon: 'sunny-outline' },
-        { name: '平安银行', icon: 'shield-checkmark-outline' },
-        { name: '邮政储蓄', icon: 'mail-outline' },
+        { name: '招商银行', icon: 'picture/icons/cmb.svg' },
+        { name: '工商银行', icon: 'picture/icons/icbc.svg' },
+        { name: '建设银行', icon: 'picture/icons/ccb.svg' },
+        { name: '农业银行', icon: 'picture/icons/abc.svg' },
+        { name: '中国银行', icon: 'picture/icons/boc.svg' },
+        { name: '交通银行', icon: 'picture/icons/bocom.svg' },
+        { name: '浦发银行', icon: 'picture/icons/spdb.svg' },
+        { name: '民生银行', icon: 'picture/icons/cmbc.svg' },
+        { name: '兴业银行', icon: 'picture/icons/cib.svg' },
+        { name: '光大银行', icon: 'picture/icons/ceb.svg' },
+        { name: '平安银行', icon: 'picture/icons/pab.svg' },
+        { name: '邮政储蓄', icon: 'picture/icons/psbc.svg' },
     ],
     virtual: [
-        { name: '支付宝', icon: 'logo-alipay' },
-        { name: '微信支付', icon: 'logo-wechat' },
-        { name: '京东支付', icon: 'bag-outline' },
-        { name: '云闪付', icon: 'thunderstorm-outline' },
+        { name: '支付宝', icon: 'picture/icons/alipay.svg' },
+        { name: '微信支付', icon: 'picture/icons/wechat.svg' },
+        { name: '京东支付', icon: 'picture/icons/jdpay.svg' },
+        { name: '云闪付', icon: 'picture/icons/unionpay.svg' },
     ],
     credit: [
         { name: '花呗', icon: 'flower-outline' },
@@ -41,7 +41,7 @@ export const ASSET_PRESETS = {
     ],
     foreign_exchange: [
         { name: '港美股', icon: 'globe-outline' },
-        { name: '加密货币', icon: 'logo-bitcoin' },
+        { name: '加密货币', icon: 'picture/icons/bitcoin.svg' },
         { name: '外汇', icon: 'swap-horizontal-outline' },
     ],
     cash: [
@@ -49,6 +49,23 @@ export const ASSET_PRESETS = {
         { name: '零钱', icon: 'cash-outline' },
     ],
 };
+
+/**
+ * 获取账户用于展示的图标：若老数据仍存 Ionicons 但名称匹配真实品牌预设，自动升级显示黑白 SVG
+ * @param {Object} acc
+ * @returns {string}
+ */
+export function getDisplayAssetIcon(acc) {
+    if (!acc) return 'card-outline';
+    const current = acc.icon || '';
+    if (current.startsWith('picture/') || /\.(svg|png|jpe?g|webp)$/i.test(current)) {
+        return current;
+    }
+    const allPresets = Object.values(ASSET_PRESETS).flat();
+    const matched = allPresets.find(p => p.name === acc.name && p.icon.startsWith('picture/'));
+    if (matched) return matched.icon;
+    return current || ASSET_TYPE_ICONS[acc.type] || 'card-outline';
+}
 
 export const ASSET_TYPE_ICONS = {
     'cash': 'wallet-outline',
@@ -147,9 +164,9 @@ export function renderAssets() {
             grouped[type].forEach(acc => {
                 const isNegative = acc.balance < 0;
                 html += `
-                    <div class="account-card" data-id="${acc.id}">
+                    <div class="account-card" data-id="${escapeHtml(acc.id)}">
                         <div class="acc-icon-wrap">
-                            <ion-icon name="${acc.icon}"></ion-icon>
+                            ${renderIconHtml(getDisplayAssetIcon(acc), ASSET_TYPE_ICONS[acc.type] || 'card-outline')}
                         </div>
                         <div class="acc-info">
                             <div class="acc-name">${escapeHtml(acc.name)} <span class="acc-type-tag" style="display:none">${types[acc.type]}</span></div>
@@ -363,9 +380,9 @@ function renderAssetPresets(type) {
         <label style="display: block; font-size: 14px; color: #888; margin-bottom: 8px;">快速选择</label>
         <div class="preset-scroll">
             ${presets.map(p => `
-                <button class="preset-btn" data-name="${p.name}" data-icon="${p.icon}">
-                    <ion-icon name="${p.icon}"></ion-icon>
-                    <span>${p.name}</span>
+                <button class="preset-btn" data-name="${escapeHtml(p.name)}" data-icon="${escapeHtml(p.icon)}">
+                    ${renderIconHtml(p.icon)}
+                    <span>${escapeHtml(p.name)}</span>
                 </button>
             `).join('')}
         </div>

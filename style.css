@@ -1117,6 +1117,31 @@ body {
     font-size: 24px;
 }
 
+.asset-brand-icon {
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+    display: block;
+    flex-shrink: 0;
+}
+
+.preset-btn .asset-brand-icon {
+    width: 20px;
+    height: 20px;
+}
+
+.account-pill-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+}
+
+.account-pill-icon .asset-brand-icon {
+    width: 16px;
+    height: 16px;
+}
+
 .account-card .acc-info {
     flex: 1;
 }
