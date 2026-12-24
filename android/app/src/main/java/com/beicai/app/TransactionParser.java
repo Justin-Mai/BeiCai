@@ -1,6 +1,7 @@
 package com.beicai.app;
 
 import java.text.SimpleDateFormat;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -66,13 +67,13 @@ public class TransactionParser {
         put("年金", new String[]{"年金","养老金","退休金","社保"});
     }};
 
-    // ==================== 分类→图标映射 ====================
+    // ==================== 分类→图标映射（与前端 js/categories.js 保持一致） ====================
     private static final Map<String, String> CATEGORY_ICON_MAP = new LinkedHashMap<String, String>() {{
         // 支出
         put("餐饮", "restaurant-outline");
-        put("零食", "nutrition-outline");
+        put("零食", "ice-cream-outline");
         put("外卖", "bicycle-outline");
-        put("交通", "car-outline");
+        put("交通", "bus-outline");
         put("通讯", "call-outline");
         put("住房", "home-outline");
         put("居家", "bed-outline");
@@ -87,21 +88,21 @@ public class TransactionParser {
         put("书籍", "book-outline");
         put("孩子", "happy-outline");
         put("宠物", "paw-outline");
-        put("数码", "hardware-chip-outline");
+        put("数码", "phone-portrait-outline");
         put("日用", "cube-outline");
         put("礼金", "gift-outline");
         put("理财亏损", "trending-down-outline");
-        put("长辈", "heart-outline");
+        put("长辈", "people-circle-outline");
         put("其他", "ellipsis-horizontal-outline");
         // 收入
-        put("工资", "cash-outline");
+        put("工资", "wallet-outline");
         put("副业", "briefcase-outline");
         put("理财", "trending-up-outline");
         put("报销", "receipt-outline");
         put("退款", "arrow-undo-outline");
-        put("医保", "shield-checkmark-outline");
+        put("医保", "medkit-outline");
         put("公积金", "business-outline");
-        put("年金", "wallet-outline");
+        put("年金", "time-outline");
     }};
 
     // ==================== 已知商户名 ====================
@@ -117,16 +118,16 @@ public class TransactionParser {
         "支付宝","微信","云闪付","银联"
     };
 
-    // ==================== 金额提取正则 ====================
+    // ==================== 金额提取正则（支持千分位逗号） ====================
     // 优先级1：人民币符号后跟数字
-    private static final Pattern AMOUNT_CNY_PATTERN = Pattern.compile("[¥￥]\\s*(\\d+\\.?\\d*)");
+    private static final Pattern AMOUNT_CNY_PATTERN = Pattern.compile("[¥￥]\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)");
     // 优先级2：关键词后的金额
     private static final Pattern AMOUNT_KEYWORD_PATTERN = Pattern.compile(
-        "(?:金额|支付|消费|付款|实付|实收|合计|总计|总额|价格|售价|花费|支出|收入|到账|充值|提现)[：:￥¥]?\\s*(\\d+\\.?\\d*)"
+        "(?:金额|支付|消费|付款|实付|实收|合计|总计|总额|价格|售价|花费|支出|收入|到账|充值|提现)[：:￥¥]?\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)"
     );
-    // 优先级3：通用金额格式（带两位小数的数字，排除年份和电话）
+    // 优先级3：通用金额格式（带两位小数的数字，支持千分位，排除年份）
     private static final Pattern AMOUNT_GENERIC_PATTERN = Pattern.compile(
-        "(?<!\\d)(?!\\d{4}[年.-/])(\\d{1,6}\\.\\d{2})(?!\\d)"
+        "(?<!\\d)(?!\\d{4}[年.-/])(\\d{1,3}(?:,\\d{3})+\\.\\d{2}|\\d{1,6}\\.\\d{2})(?!\\d)"
     );
 
     // ==================== 日期提取正则 ====================
@@ -206,7 +207,7 @@ public class TransactionParser {
         m = AMOUNT_GENERIC_PATTERN.matcher(text);
         String bestAmount = null;
         while (m.find()) {
-            String candidate = m.group(1);
+            String candidate = m.group(1).replace(",", "");
             double val = Double.parseDouble(candidate);
             // 合理范围：0.01 ~ 999999
             if (val >= 0.01 && val <= 999999) {
@@ -218,10 +219,10 @@ public class TransactionParser {
         return bestAmount != null ? formatAmount(bestAmount) : null;
     }
 
-    /** 格式化金额为两位小数 */
+    /** 格式化金额为两位小数（支持千分位逗号） */
     private static String formatAmount(String amount) {
         try {
-            double val = Double.parseDouble(amount);
+            double val = Double.parseDouble(amount.replace(",", ""));
             return String.format(Locale.US, "%.2f", val);
         } catch (NumberFormatException e) {
             return amount;
@@ -282,11 +283,24 @@ public class TransactionParser {
         return getTodayDate();
     }
 
-    /** 格式化日期为 YYYY-MM-DD */
+    /** 格式化并严格校验日期为 YYYY-MM-DD，非法日期回退今天 */
     private static String formatDate(String year, String month, String day) {
-        return year + "-" +
-               String.format(Locale.US, "%02d", Integer.parseInt(month)) + "-" +
-               String.format(Locale.US, "%02d", Integer.parseInt(day));
+        try {
+            int y = Integer.parseInt(year);
+            int m = Integer.parseInt(month);
+            int d = Integer.parseInt(day);
+            if (m < 1 || m > 12 || d < 1 || d > 31) {
+                return getTodayDate();
+            }
+            Calendar cal = Calendar.getInstance();
+            cal.setLenient(false);
+            cal.set(y, m - 1, d, 0, 0, 0);
+            cal.set(Calendar.MILLISECOND, 0);
+            cal.getTime(); // 触发严格校验（如 2026-02-30）
+            return String.format(Locale.US, "%04d-%02d-%02d", y, m, d);
+        } catch (Exception e) {
+            return getTodayDate();
+        }
     }
 
     /** 获取今天日期 */
@@ -294,12 +308,52 @@ public class TransactionParser {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
     }
 
-    /** 判断是否为收入 */
+    /** 判断是否为收入（排除“收款方/收款商户/申请退款”等支出页面干扰词） */
     private static boolean detectIncome(String text) {
-        String[] incomeKeywords = {"收入","到账","进账","收款","工资","薪资","奖金","分红","利息","收益",
-                                   "报销","退款","返还","提取","提现","转入","存入","红包收入","压岁钱"};
+        // 移除容易引起误判的固定标签短语
+        String sanitized = text
+            .replace("收款方", "")
+            .replace("收款商户", "")
+            .replace("收款账户", "")
+            .replace("收款人", "")
+            .replace("申请退款", "")
+            .replace("可申请退款", "")
+            .replace("退款说明", "");
+
+        String[] strongIncomeKeywords = {
+            "退款成功", "退款到账", "已退款", "退回账户",
+            "收款成功", "收到转账", "收钱码收款",
+            "工资到账", "薪资", "发工资", "报销到账",
+            "红包收入", "压岁钱", "分红", "股息", "理财收益", "利息收入"
+        };
+        for (String keyword : strongIncomeKeywords) {
+            if (sanitized.contains(keyword)) {
+                return true;
+            }
+        }
+
+        // 若存在明确的支出信号，则不再按弱收入关键词误判
+        String[] expenseSignals = {
+            "支付成功", "付款成功", "付款给", "实付", "扣款",
+            "交易成功", "消费", "支出", "向商户付款"
+        };
+        boolean hasExpenseSignal = false;
+        for (String sig : expenseSignals) {
+            if (sanitized.contains(sig)) {
+                hasExpenseSignal = true;
+                break;
+            }
+        }
+        if (hasExpenseSignal) {
+            return false;
+        }
+
+        String[] incomeKeywords = {
+            "收入", "到账", "进账", "收款", "工资", "奖金", "利息", "收益",
+            "报销", "退款", "返还", "提取", "提现", "转入", "存入"
+        };
         for (String keyword : incomeKeywords) {
-            if (text.contains(keyword)) {
+            if (sanitized.contains(keyword)) {
                 return true;
             }
         }
@@ -318,17 +372,17 @@ public class TransactionParser {
         return "其他";
     }
 
-    // 状态栏/系统UI相关的噪声模式
+    // 状态栏/系统UI相关的噪声模式（全部锚定整行，避免误杀正常商户名）
     private static final Pattern STATUS_BAR_NOISE = Pattern.compile(
-        "^\\d{1,2}:\\d{2}$|" +                    // 纯时间 "12:30"
-        "^\\d{1,2}:\\d{2}\\s*(AM|PM)$|" +          // "12:30 PM"
-        "^\\d+%$|" +                                // 电量 "85%"
-        "^(LTE|5G|4G|Wi-?Fi|\\d+\\.\\d+G)$|" +     // 网络标识
-        "^(中国移动|中国联通|中国电信)$|" +             // 运营商
-        "^(HD|VoLTE|VPN)$|" +                       // 状态图标文字
-        "^(返回|主页|最近)$|" +                       // 导航栏
-        "^\\d+条未读" +                              // 通知数
-        "截图|截屏|分享|编辑"                         // 截图工具栏
+        "^\\d{1,2}:\\d{2}$|" +                      // 纯时间 "12:30"
+        "^\\d{1,2}:\\d{2}\\s*(AM|PM)$|" +            // "12:30 PM"
+        "^\\d+%$|" +                                 // 电量 "85%"
+        "^(LTE|5G|4G|Wi-?Fi|\\d+\\.\\d+G)$|" +       // 网络标识
+        "^(中国移动|中国联通|中国电信)$|" +           // 运营商
+        "^(HD|VoLTE|VPN)$|" +                        // 状态图标文字
+        "^(返回|主页|最近)$|" +                      // 导航栏
+        "^\\d+条未读$|" +                            // 通知数
+        "^(截图|截屏|分享|编辑)$"                    // 截图工具栏
     );
 
     /** 生成备注 */
