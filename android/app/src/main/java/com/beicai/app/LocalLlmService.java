@@ -308,7 +308,7 @@ public class LocalLlmService {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(60000);
-            conn.setRequestProperty("User-Agent", "BeiCai-Android/3.1.9");
+            conn.setRequestProperty("User-Agent", "BeiCai-Android/3.2.0");
             int code = conn.getResponseCode();
             if (code == HttpURLConnection.HTTP_MOVED_PERM
                 || code == HttpURLConnection.HTTP_MOVED_TEMP
