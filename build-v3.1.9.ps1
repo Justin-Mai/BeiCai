@@ -55,7 +55,7 @@ $env:PATH = "$env:JAVA_HOME\bin;" + $env:PATH
 Write-Host "[1/5] Copying web assets to www..." -ForegroundColor Green
 if (-not (Test-Path "www")) { New-Item -ItemType Directory -Path "www" | Out-Null }
 Copy-Item -Path "index.html", "style.css", "appico.png" -Destination "www/" -Force
-Copy-Item -Path "js", "picture" -Destination "www/" -Recurse -Force
+Copy-Item -Path "js", "lib", "picture" -Destination "www/" -Recurse -Force
 
 # 2. 检查依赖
 Write-Host "[2/5] Checking Node dependencies..." -ForegroundColor Green

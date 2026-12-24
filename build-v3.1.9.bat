@@ -67,6 +67,7 @@ copy /Y "index.html" "www" >nul
 copy /Y "style.css" "www" >nul
 copy /Y "appico.png" "www" >nul
 xcopy /E /I /Y "js" "www\js" >nul
+xcopy /E /I /Y "lib" "www\lib" >nul
 xcopy /E /I /Y "picture" "www\picture" >nul
 
 REM --------------------------------------------------------
@@ -113,9 +114,9 @@ if %ERRORLEVEL% neq 0 (
         exit /b 1
     )
     set "APK_REL_PATH=app\build\outputs\apk\debug\app-debug.apk"
-} else (
+) else (
     set "APK_REL_PATH=app\build\outputs\apk\release\app-release.apk"
-}
+)
 
 REM --------------------------------------------------------
 REM Step 5: Export APK
