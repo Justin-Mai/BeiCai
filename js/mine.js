@@ -17,7 +17,7 @@ import { initAvatarCrop } from './avatar-crop.js';
 import { getCategories } from './categories.js';
 import { ASSET_PRESETS, ASSET_TYPE_ICONS, matchBrandIconByName } from './assets.js';
 import { escapeHtml, getLocalDateCompact } from './utils.js';
-import { CLOUD_PROVIDER_PRESETS, getEngineModeLabel, syncAiConfigToNative, testCloudConnection } from './ai-book.js';
+import { CLOUD_PROVIDER_PRESETS, LOCAL_MODEL_PRESETS, getEngineModeLabel, syncAiConfigToNative, testCloudConnection } from './ai-book.js';
 
 const EXPORT_ASSET_TYPE_LABELS = {
     'cash': '资金账户',
@@ -1264,7 +1264,21 @@ function populateAiConfigModal(cfg) {
     const localVisionEl = document.getElementById('aiLocalVisionSwitch');
     if (localVisionEl) localVisionEl.checked = !!cfg.local?.visionEnabled;
     const localUrlEl = document.getElementById('aiLocalModelUrlInput');
-    if (localUrlEl) localUrlEl.value = cfg.local?.modelUrl || '';
+    const savedModelUrl = cfg.local?.modelUrl || '';
+    const matchedLocalPreset = Object.values(LOCAL_MODEL_PRESETS).find(p => p.url === savedModelUrl) || LOCAL_MODEL_PRESETS.gemma3_1b;
+    if (localUrlEl) localUrlEl.value = savedModelUrl || matchedLocalPreset.url;
+    document.querySelectorAll('#aiLocalPresetGroup .ai-chip').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.model === matchedLocalPreset.id);
+    });
+    const presetDescEl = document.getElementById('aiLocalPresetDesc');
+    if (presetDescEl) {
+        presetDescEl.textContent = `${matchedLocalPreset.label} · ${matchedLocalPreset.sizeLabel} · ${matchedLocalPreset.desc}`;
+    }
+    const webDlBtn = document.getElementById('aiWebDownloadModelBtn');
+    if (webDlBtn) {
+        webDlBtn.href = matchedLocalPreset.url;
+        webDlBtn.textContent = `浏览器下载 ${matchedLocalPreset.label}（${matchedLocalPreset.sizeLabel}）`;
+    }
 
     const cloudEnabledEl = document.getElementById('aiCloudEnabledSwitch');
     if (cloudEnabledEl) cloudEnabledEl.checked = !!cfg.cloud?.enabled;
@@ -1324,10 +1338,12 @@ export async function updateAiGuideSection() {
 
     // 区分安卓原生与 Web 环境显示
     const permSection = document.getElementById('aiAndroidPermSection');
+    const webPermNotice = document.getElementById('aiWebPermNotice');
     const localPanel = document.getElementById('aiLocalAndroidPanel');
     const localWebNotice = document.getElementById('aiLocalWebNotice');
     const localSwitchWrap = document.getElementById('aiLocalSwitchWrap');
     if (permSection) permSection.style.display = isNativeAndroid ? 'block' : 'none';
+    if (webPermNotice) webPermNotice.style.display = isNativeAndroid ? 'none' : 'block';
     if (localPanel) localPanel.style.display = isNativeAndroid ? 'block' : 'none';
     if (localWebNotice) localWebNotice.style.display = isNativeAndroid ? 'none' : 'block';
     if (localSwitchWrap) localSwitchWrap.style.display = isNativeAndroid ? 'inline-block' : 'none';
@@ -1375,6 +1391,27 @@ export async function updateAiGuideSection() {
         btn.onclick = () => {
             document.querySelectorAll('#aiLocalBackendGroup .ai-chip').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
+        };
+    });
+
+    // 端侧推荐模型预设（魔搭社区直连）
+    document.querySelectorAll('#aiLocalPresetGroup .ai-chip').forEach(btn => {
+        btn.onclick = () => {
+            const preset = LOCAL_MODEL_PRESETS[btn.dataset.model];
+            if (!preset) return;
+            document.querySelectorAll('#aiLocalPresetGroup .ai-chip').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            const descEl = document.getElementById('aiLocalPresetDesc');
+            if (descEl) descEl.textContent = `${preset.label} · ${preset.sizeLabel} · ${preset.desc}`;
+            const urlInput = document.getElementById('aiLocalModelUrlInput');
+            if (urlInput) urlInput.value = preset.url;
+            const visionSwitch = document.getElementById('aiLocalVisionSwitch');
+            if (visionSwitch) visionSwitch.checked = !!preset.vision;
+            const webDlBtn = document.getElementById('aiWebDownloadModelBtn');
+            if (webDlBtn) {
+                webDlBtn.href = preset.url;
+                webDlBtn.textContent = `浏览器下载 ${preset.label}（${preset.sizeLabel}）`;
+            }
         };
     });
 
@@ -1497,7 +1534,10 @@ export async function updateAiGuideSection() {
                     localFeedback.textContent = '开始下载模型...';
                 }
                 try {
-                    const res = await plugin.downloadLocalModel({ url });
+                    const activePresetBtn = document.querySelector('#aiLocalPresetGroup .ai-chip.active');
+                    const activePreset = activePresetBtn ? LOCAL_MODEL_PRESETS[activePresetBtn.dataset.model] : null;
+                    const fileName = (activePreset && activePreset.url === url) ? activePreset.fileName : '';
+                    const res = await plugin.downloadLocalModel({ url, fileName });
                     if (res && res.success) {
                         await refreshLocalModelStatusUI();
                         if (localFeedback) {

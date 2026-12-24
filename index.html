@@ -585,7 +585,7 @@
                 </div>
 
                 <div class="ai-modal-scroll">
-                    <!-- 安卓系统权限区（Web 端自动隐藏） -->
+                    <!-- 安卓系统权限区（Web 端隐藏，改显示说明卡片） -->
                     <div id="aiAndroidPermSection" class="ai-section-card" style="display: none;">
                         <div class="ai-section-title">系统权限（路线 1 · 离线直读/截图）</div>
                         <div class="menu-item ai-perm-item" id="guideAppManage">
@@ -614,6 +614,13 @@
                         </div>
                     </div>
 
+                    <div id="aiWebPermNotice" class="ai-section-card" style="display: none;">
+                        <div class="ai-section-title" style="margin-bottom: 6px;">系统权限说明（仍需开启无障碍）</div>
+                        <div class="ai-hint" style="margin-top: 0;">
+                            在<strong>安卓 App</strong>内使用通知栏「自动记」时，仍需开启「后台常驻 + AI记」并授权<strong>无障碍权限、自启动与通知权限</strong>（App 内此处会直接显示系统设置跳转入口）。当前为网页预览端，可先使用记账弹窗右上角的「选图识账」。
+                        </div>
+                    </div>
+
                     <!-- 引擎调度策略 -->
                     <div class="ai-section-card">
                         <div class="ai-section-title">识别引擎模式</div>
@@ -635,8 +642,19 @@
                                 <span class="toggle-slider"></span>
                             </label>
                         </div>
-                        <div id="aiLocalWebNotice" class="ai-hint" style="display: none; margin-top: 8px;">
-                            端侧 Gemma 模型（MediaPipe / LiteRT）仅在安卓 App 内支持运行，不打入安装包，支持本地导入或按需下载。
+                        <div class="ai-hint" style="margin-top: 8px;">内置魔搭社区（ModelScope）国内高速直连，免代理、免 Token，模型不打入安装包：</div>
+                        <div class="ai-chip-group compact" id="aiLocalPresetGroup" style="margin-top: 8px;">
+                            <button type="button" class="ai-chip" data-model="gemma3_270m">Gemma 3 270M</button>
+                            <button type="button" class="ai-chip active" data-model="gemma3_1b">Gemma 3 1B（推荐）</button>
+                            <button type="button" class="ai-chip" data-model="qwen25_15b">Qwen 2.5 1.5B</button>
+                            <button type="button" class="ai-chip" data-model="gemma3n_e2b">Gemma 3n 多模态</button>
+                        </div>
+                        <div id="aiLocalPresetDesc" class="ai-status-box" style="margin-top: 8px;">Gemma 3 1B（推荐） · 529 MB · INT4 均衡文本，日常账单解析首选</div>
+                        <div id="aiLocalWebNotice" style="display: none; margin-top: 8px;">
+                            <div class="ai-btn-row" style="margin-top: 0;">
+                                <a id="aiWebDownloadModelBtn" class="ai-btn" href="https://modelscope.cn/models/litert-community/Gemma3-1B-IT/resolve/master/gemma3-1b-it-int4.task" target="_blank" rel="noopener" style="text-align: center; text-decoration: none; display: block;">浏览器下载模型文件</a>
+                            </div>
+                            <div class="ai-hint">端侧推理仅在安卓 App 内运行；你可在此提前下载 <code>.task</code> 文件传至手机，再在 App 内点「导入本地模型」或直接「一键下载」。</div>
                         </div>
                         <div id="aiLocalAndroidPanel">
                             <div class="ai-status-box" id="aiLocalModelStatus">模型状态：未安装</div>
@@ -657,9 +675,9 @@
                                 <button type="button" class="ai-btn danger" id="aiDeleteModelBtn">删除</button>
                             </div>
                             <div class="ai-input-group" style="margin-top: 10px;">
-                                <input type="url" class="ai-input" id="aiLocalModelUrlInput" placeholder="可选：粘贴 .task / .litertlm 模型直链">
+                                <input type="url" class="ai-input" id="aiLocalModelUrlInput" placeholder="选择上方预设自动填入，或粘贴 .task / .litertlm 直链">
                                 <div class="ai-btn-row" style="margin-top: 6px;">
-                                    <button type="button" class="ai-btn" id="aiDownloadModelBtn">链接下载</button>
+                                    <button type="button" class="ai-btn" id="aiDownloadModelBtn">一键下载</button>
                                     <button type="button" class="ai-btn" id="aiCancelDownloadBtn" style="display: none;">取消下载</button>
                                 </div>
                             </div>

@@ -54,6 +54,48 @@ export const CLOUD_PROVIDER_PRESETS = {
     }
 };
 
+/**
+ * 端侧离线模型推荐预设（ModelScope 魔搭社区国内直连，免代理、免 Token）
+ */
+export const LOCAL_MODEL_PRESETS = {
+    gemma3_270m: {
+        id: 'gemma3_270m',
+        label: 'Gemma 3 270M',
+        sizeLabel: '290 MB',
+        desc: '纯文本极速，适合老机型/低内存',
+        fileName: 'gemma3-270m-it-q8.task',
+        url: 'https://modelscope.cn/models/litert-community/gemma-3-270m-it/resolve/master/gemma3-270m-it-q8.task',
+        vision: false
+    },
+    gemma3_1b: {
+        id: 'gemma3_1b',
+        label: 'Gemma 3 1B（推荐）',
+        sizeLabel: '529 MB',
+        desc: 'INT4 均衡文本，日常账单解析首选',
+        fileName: 'gemma3-1b-it-int4.task',
+        url: 'https://modelscope.cn/models/litert-community/Gemma3-1B-IT/resolve/master/gemma3-1b-it-int4.task',
+        vision: false
+    },
+    qwen25_15b: {
+        id: 'qwen25_15b',
+        label: 'Qwen 2.5 1.5B',
+        sizeLabel: '1.49 GB',
+        desc: '中文理解更强，纯文本解析',
+        fileName: 'Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task',
+        url: 'https://modelscope.cn/models/litert-community/Qwen2.5-1.5B-Instruct/resolve/master/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task',
+        vision: false
+    },
+    gemma3n_e2b: {
+        id: 'gemma3n_e2b',
+        label: 'Gemma 3n E2B 多模态',
+        sizeLabel: '2.99 GB',
+        desc: '支持截图视觉+文本，建议 8GB+ 内存',
+        fileName: 'gemma-3n-E2B-it-int4.task',
+        url: 'https://modelscope.cn/models/google/gemma-3n-E2B-it-litert-preview/resolve/master/gemma-3n-E2B-it-int4.task',
+        vision: true
+    }
+};
+
 export const SOURCE_LABELS = {
     accessibility: '无障碍直读',
     ocr: '空间OCR',

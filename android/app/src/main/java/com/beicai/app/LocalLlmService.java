@@ -231,9 +231,23 @@ public class LocalLlmService {
 
         String rawName = preferredName;
         if (rawName == null || rawName.trim().isEmpty()) {
-            String path = new URL(urlStr).getPath();
-            int slash = path.lastIndexOf('/');
-            rawName = slash >= 0 ? path.substring(slash + 1) : "gemma-model.task";
+            URL parsedUrl = new URL(urlStr);
+            String query = parsedUrl.getQuery();
+            if (query != null && query.contains("FilePath=")) {
+                for (String pair : query.split("&")) {
+                    if (pair.startsWith("FilePath=")) {
+                        rawName = java.net.URLDecoder.decode(pair.substring("FilePath=".length()), "UTF-8");
+                        int qs = rawName.lastIndexOf('/');
+                        if (qs >= 0) rawName = rawName.substring(qs + 1);
+                        break;
+                    }
+                }
+            }
+            if (rawName == null || rawName.trim().isEmpty()) {
+                String path = parsedUrl.getPath();
+                int slash = path.lastIndexOf('/');
+                rawName = slash >= 0 ? path.substring(slash + 1) : "gemma-model.task";
+            }
         }
         String fileName = sanitizeFileName(rawName);
         File dir = getModelsDir(context);

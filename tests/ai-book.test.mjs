@@ -10,7 +10,7 @@ globalThis.localStorage = {
 };
 globalThis.window = { localStorage: globalThis.localStorage };
 
-const { matchAccountByPaymentMethod, parseAiTransactionJson, sanitizeDisplayText } = await import('../js/ai-book.js');
+const { matchAccountByPaymentMethod, parseAiTransactionJson, sanitizeDisplayText, LOCAL_MODEL_PRESETS } = await import('../js/ai-book.js');
 const { initStore, getAiBookConfig, saveAiBookConfig } = await import('../js/store.js');
 
 test('matchAccountByPaymentMethod 精确匹配与银行简称/卡种消歧', () => {
@@ -108,4 +108,15 @@ test('sanitizeDisplayText 清洗首尾装饰标点并拒绝纯标点', () => {
     assert.equal(parsed.merchant, '星巴克');
     assert.equal(parsed.paymentMethod, '花呗');
     assert.equal(parsed.note, '星巴克');
+});
+
+test('LOCAL_MODEL_PRESETS 均包含有效魔搭直链且仅 Gemma 3n 开启视觉', () => {
+    const keys = Object.keys(LOCAL_MODEL_PRESETS);
+    assert.deepEqual(keys, ['gemma3_270m', 'gemma3_1b', 'qwen25_15b', 'gemma3n_e2b']);
+    for (const k of keys) {
+        const p = LOCAL_MODEL_PRESETS[k];
+        assert.ok(p.url.startsWith('https://modelscope.cn/'));
+        assert.ok(p.fileName.endsWith('.task'));
+        assert.equal(p.vision, k === 'gemma3n_e2b');
+    }
 });

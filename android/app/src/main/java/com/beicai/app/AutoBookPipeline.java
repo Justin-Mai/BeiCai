@@ -60,7 +60,7 @@ public class AutoBookPipeline {
             }
 
             boolean needScreenshotForVision =
-                (AiBookConfig.ENGINE_LOCAL_GEMMA.equals(mode) && config.localGemmaEnabled && config.localVisionEnabled)
+                (AiBookConfig.ENGINE_LOCAL_GEMMA.equals(mode) && config.localVisionEnabled)
                 || (AiBookConfig.ENGINE_CLOUD.equals(mode) && config.isCloudConfigured() && config.cloudSendImage)
                 || (AiBookConfig.ENGINE_HYBRID.equals(mode)
                     && (best == null || best.amount == null || best.confidence < config.confidenceThreshold)

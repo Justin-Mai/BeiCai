@@ -1020,6 +1020,8 @@ export function initModal(onSave, onDelete) {
                     const goConfig = await showConfirm(res.message + '\n\n是否现在前往配置？', '需要开启识图服务');
                     if (goConfig) {
                         closeModal();
+                        const mineNav = document.querySelector('.nav-item[data-tab="tab-mine"]');
+                        if (mineNav) mineNav.click();
                         const aiHeader = document.getElementById('aiGuideHeader');
                         if (aiHeader) aiHeader.click();
                     }
@@ -1086,7 +1088,10 @@ export function openModalForNew(prefill) {
     const selectedCatIcon = document.getElementById('selectedCatIcon');
     const selectedCatName = document.getElementById('selectedCatName');
 
-    if (noteInput) noteInput.value = prefill ? sanitizeDisplayText(prefill.note || "") : "";
+    if (noteInput) {
+        const rawNote = prefill ? (prefill.note || "") : "";
+        noteInput.value = (prefill && prefill.source) ? sanitizeDisplayText(rawNote) : rawNote;
+    }
     if (keySubmitAnother) keySubmitAnother.style.display = 'block';
     if (keyDeleteTxButton) keyDeleteTxButton.style.display = 'none';
 
