@@ -321,16 +321,10 @@ export function checkStorageHealth() {
     const accCount = accounts.length;
     const ledCount = ledgers.length;
 
-    // 估算数据量
-    const estimatedBytes = JSON.stringify(flatTransactions).length * 2
-                         + JSON.stringify(accounts).length * 2
-                         + JSON.stringify(ledgers).length * 2;
-
     return {
         txCount,
         accCount,
         ledCount,
-        estimatedBytes,
         // IndexedDB 无硬性上限，warning 基于记录数
         warning: txCount > 50000 ? '交易记录较多（超过5万条），可能影响查询性能' : null
     };
@@ -349,14 +343,16 @@ export function getDayOfWeek(dateString) {
 }
 
 /**
- * 对 flatTransactions 按日期降序、id 降序排序
+ * 对 flatTransactions 按日期降序、id 降序排序（YYYY-MM-DD 直接字符串比较避免 Date 创建开销）
  */
 function sortTransactions() {
     flatTransactions.sort((a, b) => {
-        if (a.date !== b.date) {
-            return new Date(b.date) - new Date(a.date);
+        const dateA = a.date || '';
+        const dateB = b.date || '';
+        if (dateA !== dateB) {
+            return dateA < dateB ? 1 : -1;
         }
-        return b.id - a.id;
+        return (Number(b.id) || 0) - (Number(a.id) || 0);
     });
 }
 
@@ -482,13 +478,13 @@ export function findTransaction(id) {
 }
 
 /**
- * 按账本 ID 删除所有关联交易
+ * 按账本 ID 删除所有关联普通交易（跳过全局资产的余额调整记录）
  * @param {string} bookId
  * @returns {number} 删除后剩余的交易数
  */
 export function deleteTransactionsByBookId(bookId) {
-    const toDelete = flatTransactions.filter(t => t.bookId === bookId);
-    flatTransactions = flatTransactions.filter(t => t.bookId !== bookId);
+    const toDelete = flatTransactions.filter(t => t.bookId === bookId && !t.isAdjustment);
+    flatTransactions = flatTransactions.filter(t => !(t.bookId === bookId && !t.isAdjustment));
 
     // 异步删除 IndexedDB 中的记录（或回退同步 localStorage）
     if (useIndexedDB) {
@@ -569,10 +565,23 @@ export function saveAccount(acc) {
 }
 
 /**
- * 删除一个账户
+ * 删除一个账户，并同步清理该账户关联的余额调整记录（避免孤儿记录）
  */
 export function deleteAccount(id) {
     accounts = accounts.filter(a => a.id !== id);
+    const orphanAdjs = flatTransactions.filter(t => t.isAdjustment && t.accountId === id);
+    if (orphanAdjs.length > 0) {
+        flatTransactions = flatTransactions.filter(t => !(t.isAdjustment && t.accountId === id));
+        if (useIndexedDB) {
+            trackWrite(
+                Promise.all(orphanAdjs.map(t => dbDelete(STORES.TRANSACTIONS, t.id))).catch(e => {
+                    console.error('[store] 清理孤儿调整记录失败:', e);
+                })
+            );
+        } else {
+            syncStoreToLocalStorage(STORES.TRANSACTIONS);
+        }
+    }
     return persistDeleteDB(STORES.ACCOUNTS, id);
 }
 
@@ -919,27 +928,60 @@ export function saveCustomCategories(cats) {
 // ==================== 批量导入 ====================
 
 /**
+ * 生成用于合并导入去重的交易指纹
+ */
+export function buildTransactionFingerprint(tx) {
+    const amountNum = parseFloat(tx.amount);
+    const normalizedAmount = Number.isFinite(amountNum) ? amountNum.toFixed(2) : '0.00';
+    return [
+        tx.bookId || '',
+        tx.date || '',
+        tx.type || 'expense',
+        tx.title || '',
+        normalizedAmount,
+        tx.note || '',
+        tx.accountId || '',
+        tx.isAdjustment ? '1' : '0'
+    ].join('|');
+}
+
+/**
  * 批量导入数据（覆盖或合并模式）
- * @param {Object} data - { transactions, accounts, ledgers, exchangeRates, installDate }
+ * @param {Object} data - { transactions, accounts, ledgers, exchangeRates, installDate, customCategories, overwriteBookIds }
  * @param {'overwrite'|'merge'} mode
- * @returns {Promise<void>}
+ * @returns {Promise<{ addedTransactions: number, skippedDuplicates: number }>}
  */
 export async function importAllData(data, mode) {
     const writes = [];
+    let addedTransactions = 0;
+    let skippedDuplicates = 0;
+
     if (mode === 'overwrite') {
-        if (data.transactions) {
-            // 智能覆盖：只删除匹配账本的交易，保留未匹配账本的交易
-            const importedBookIds = new Set(data.transactions.map(t => t.bookId).filter(Boolean));
-            flatTransactions = flatTransactions.filter(t => !importedBookIds.has(t.bookId));
-            flatTransactions.push(...data.transactions);
-            sortTransactions();
-            writes.push(persistAll(STORES.TRANSACTIONS, flatTransactions));
-        }
-        if (data.accounts) {
+        if (Array.isArray(data.accounts)) {
             accounts = data.accounts;
             writes.push(persistAll(STORES.ACCOUNTS, accounts));
         }
-        if (data.ledgers) {
+        if (Array.isArray(data.transactions)) {
+            const importedNormalBookIds = new Set(
+                Array.isArray(data.overwriteBookIds)
+                    ? data.overwriteBookIds
+                    : data.transactions.filter(t => !t.isAdjustment).map(t => t.bookId).filter(Boolean)
+            );
+            const hasImportedAdjustments = data.transactions.some(t => t.isAdjustment);
+            const replaceAdjustments = hasImportedAdjustments || Array.isArray(data.accounts);
+
+            flatTransactions = flatTransactions.filter(t => {
+                if (t.isAdjustment) {
+                    return !replaceAdjustments;
+                }
+                return !importedNormalBookIds.has(t.bookId);
+            });
+            flatTransactions.push(...data.transactions);
+            addedTransactions = data.transactions.length;
+            sortTransactions();
+            writes.push(persistAll(STORES.TRANSACTIONS, flatTransactions));
+        }
+        if (Array.isArray(data.ledgers) && data.ledgers.length > 0) {
             // 智能覆盖：更新匹配账本，新增未匹配账本，保留已有但未导入的账本
             data.ledgers.forEach(newLedger => {
                 const idx = ledgers.findIndex(l => l.id === newLedger.id);
@@ -959,10 +1001,35 @@ export async function importAllData(data, mode) {
             settingsCache[INSTALL_DATE_KEY] = data.installDate;
             writes.push(persistKV(INSTALL_DATE_KEY, data.installDate));
         }
+        if (data.customCategories && typeof data.customCategories === 'object') {
+            const normalizedCats = {
+                expense: Array.isArray(data.customCategories.expense) ? data.customCategories.expense : [],
+                income: Array.isArray(data.customCategories.income) ? data.customCategories.income : []
+            };
+            settingsCache[CUSTOM_CATEGORIES_KEY] = normalizedCats;
+            writes.push(persistKV(CUSTOM_CATEGORIES_KEY, normalizedCats));
+        }
     } else {
-        // 合并模式：交易追加，账户按 id 或 名称+类型 去重合并
+        // 合并模式：账本、账户、自定义分类及交易均智能去重合并
+        if (Array.isArray(data.ledgers) && data.ledgers.length > 0) {
+            const existingIds = new Set(ledgers.map(l => l.id));
+            const newLeds = data.ledgers.filter(l => !existingIds.has(l.id));
+            ledgers.push(...newLeds);
+            if (newLeds.length > 0) {
+                if (useIndexedDB) {
+                    writes.push(trackWrite(
+                        dbBatchPut(STORES.LEDGERS, newLeds).catch(e => {
+                            console.error('[store] 合并账本写入失败:', e);
+                        })
+                    ));
+                } else {
+                    syncStoreToLocalStorage(STORES.LEDGERS);
+                }
+            }
+        }
+
         const accountIdRemap = {};
-        if (data.accounts && data.accounts.length > 0) {
+        if (Array.isArray(data.accounts) && data.accounts.length > 0) {
             const changedAccs = [];
             data.accounts.forEach(impAcc => {
                 const existIdx = accounts.findIndex(a =>
@@ -992,41 +1059,46 @@ export async function importAllData(data, mode) {
                 }
             }
         }
-        if (data.transactions && data.transactions.length > 0) {
+
+        if (Array.isArray(data.transactions) && data.transactions.length > 0) {
+            // 构建现有交易指纹计数（多集去重：防重复导入翻倍，保留同日同金额多笔真实记录）
+            const existingCounts = new Map();
+            flatTransactions.forEach(tx => {
+                const fp = buildTransactionFingerprint(tx);
+                existingCounts.set(fp, (existingCounts.get(fp) || 0) + 1);
+            });
+
+            const uniqueNewTxs = [];
             data.transactions.forEach(tx => {
                 if (tx.accountId && accountIdRemap[tx.accountId]) {
                     tx.accountId = accountIdRemap[tx.accountId];
                 }
+                const fp = buildTransactionFingerprint(tx);
+                const remain = existingCounts.get(fp) || 0;
+                if (remain > 0) {
+                    existingCounts.set(fp, remain - 1);
+                    skippedDuplicates++;
+                } else {
+                    uniqueNewTxs.push(tx);
+                }
             });
-            flatTransactions.push(...data.transactions);
-            sortTransactions();
-            if (useIndexedDB) {
-                writes.push(trackWrite(
-                    dbBatchPut(STORES.TRANSACTIONS, data.transactions).catch(e => {
-                        console.error('[store] 合并交易写入失败:', e);
-                    })
-                ));
-            } else {
-                syncStoreToLocalStorage(STORES.TRANSACTIONS);
-            }
-        }
-        if (data.ledgers && data.ledgers.length > 0) {
-            // 账本按 id 去重（避免重复创建同名账本）
-            const existingIds = new Set(ledgers.map(l => l.id));
-            const newLeds = data.ledgers.filter(l => !existingIds.has(l.id));
-            ledgers.push(...newLeds);
-            if (newLeds.length > 0) {
+
+            if (uniqueNewTxs.length > 0) {
+                flatTransactions.push(...uniqueNewTxs);
+                addedTransactions = uniqueNewTxs.length;
+                sortTransactions();
                 if (useIndexedDB) {
                     writes.push(trackWrite(
-                        dbBatchPut(STORES.LEDGERS, newLeds).catch(e => {
-                            console.error('[store] 合并账本写入失败:', e);
+                        dbBatchPut(STORES.TRANSACTIONS, uniqueNewTxs).catch(e => {
+                            console.error('[store] 合并交易写入失败:', e);
                         })
                     ));
                 } else {
-                    syncStoreToLocalStorage(STORES.LEDGERS);
+                    syncStoreToLocalStorage(STORES.TRANSACTIONS);
                 }
             }
         }
+
         if (data.exchangeRates) {
             settingsCache[EXCHANGE_RATES_KEY] = { ...getExchangeRates(), ...data.exchangeRates };
             writes.push(persistKV(EXCHANGE_RATES_KEY, settingsCache[EXCHANGE_RATES_KEY]));
@@ -1035,14 +1107,40 @@ export async function importAllData(data, mode) {
             settingsCache[INSTALL_DATE_KEY] = data.installDate;
             writes.push(persistKV(INSTALL_DATE_KEY, data.installDate));
         }
+        if (data.customCategories && typeof data.customCategories === 'object') {
+            const currentCats = getCustomCategories();
+            const mergedCats = {
+                expense: [...(currentCats.expense || [])],
+                income: [...(currentCats.income || [])]
+            };
+            ['expense', 'income'].forEach(type => {
+                const incoming = Array.isArray(data.customCategories[type]) ? data.customCategories[type] : [];
+                const existingNames = new Set(mergedCats[type].map(c => c.name));
+                incoming.forEach(cat => {
+                    if (cat && cat.name && !existingNames.has(cat.name)) {
+                        mergedCats[type].push(cat);
+                        existingNames.add(cat.name);
+                    }
+                });
+            });
+            settingsCache[CUSTOM_CATEGORIES_KEY] = mergedCats;
+            writes.push(persistKV(CUSTOM_CATEGORIES_KEY, mergedCats));
+        }
     }
 
-    // 同步写入 localStorage 作为备份
-    safeSetItem(STORAGE_KEY, JSON.stringify(flatTransactions));
-    safeSetItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-    safeSetItem(LEDGERS_KEY, JSON.stringify(ledgers));
-    safeSetItem(EXCHANGE_RATES_KEY, JSON.stringify(settingsCache[EXCHANGE_RATES_KEY]));
-    safeSetItem(INSTALL_DATE_KEY, settingsCache[INSTALL_DATE_KEY] || '');
+    // 兜底确保默认账本和活跃账本有效
+    migrateLedgerData();
+
+    // 仅在 localStorage 回退模式下同步写入 localStorage（避免 IndexedDB 模式下触发 5MB 配额溢出）
+    if (!useIndexedDB) {
+        safeSetItem(STORAGE_KEY, JSON.stringify(flatTransactions));
+        safeSetItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+        safeSetItem(LEDGERS_KEY, JSON.stringify(ledgers));
+        safeSetItem(EXCHANGE_RATES_KEY, JSON.stringify(settingsCache[EXCHANGE_RATES_KEY]));
+        safeSetItem(INSTALL_DATE_KEY, settingsCache[INSTALL_DATE_KEY] || '');
+        safeSetItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(settingsCache[CUSTOM_CATEGORIES_KEY]));
+    }
 
     await Promise.allSettled(writes);
+    return { addedTransactions, skippedDuplicates };
 }

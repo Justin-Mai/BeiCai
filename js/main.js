@@ -84,8 +84,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         refreshCharts(false);
     });
 
-    // 监听数据导入完成
+    // 监听数据导入完成（同步刷新自定义分类网格）
     window.addEventListener('data-imported', () => {
+        renderCategoryGrids();
         refreshDataAndUI();
         refreshCharts();
     });
@@ -224,7 +225,12 @@ function refreshDataAndUI() {
     const { groupedData, monthIncome, monthExpense } = loadTransactions(currentSelectedMonth, null, activeBookId);
     renderTransactions(groupedData);
     updateHeaderSummary(monthIncome, monthExpense);
-    renderAssets();
+
+    // 仅在资产页处于激活状态时才重绘，避免明细页每次操作无谓渲染隐藏DOM
+    const assetsTab = document.getElementById('tab-assets');
+    if (assetsTab && assetsTab.classList.contains('active')) {
+        renderAssets();
+    }
 }
 
 function refreshCharts(shouldScroll = true) {

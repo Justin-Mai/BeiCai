@@ -7,6 +7,7 @@ import {
     isAiEnabled, setAiEnabled,
     isFgServiceDisabled, setFgServiceDisabled,
     getInstallDate, setInstallDate,
+    getCustomCategories,
     loadAllTransactions, loadAccounts,
     deleteTransactionsByBookId, importAllData
 } from './store.js';
@@ -246,22 +247,23 @@ async function exportAsJson(scope = 'current') {
     let txs = loadAllTransactions(null, true);
     let ledgersData = loadLedgers();
 
-    // 按范围过滤交易和账本
+    // 按范围过滤交易和账本（单账本模式保留该账本交易 + 全部资产余额调整记录，与全局账户保持一致）
     if (scope === 'current') {
-        txs = txs.filter(t => t.bookId === activeBookId);
-        // 只导出当前账本信息
+        txs = txs.filter(t => t.bookId === activeBookId || t.isAdjustment);
         ledgersData = ledgersData.filter(l => l.id === activeBookId);
     }
 
     const accs = loadAccounts();
     const rates = getExchangeRates();
     const installDate = getInstallDate();
+    const customCategories = getCustomCategories();
 
     const backupObj = {
         transactions: txs,
         accounts: accs,
         exchangeRates: rates,
         ledgers: ledgersData,
+        customCategories,
         installDate
     };
     const jsonStr = JSON.stringify(backupObj, null, 2);
@@ -388,23 +390,29 @@ async function applyImportData(mode) {
     const data = pendingImportData;
     pendingImportData = null;
 
+    let importResult = { addedTransactions: 0, skippedDuplicates: 0 };
     try {
         const activeBookId = getActiveBookId();
         const timeBase = Date.now();
 
-        // 判断是否为单账本导入：data.ledgers 多个 或 交易涉及多个不同 bookId 均视为多账本
+        // 判断是否为单账本导入：data.ledgers 多个 或 普通交易涉及多个不同 bookId 均视为多账本
         const hasMultipleLedgers = data.ledgers && data.ledgers.length > 1;
-        const hasDiverseBookIds = data.transactions &&
-            new Set(data.transactions.map(t => t.bookId).filter(Boolean)).size > 1;
+        const normalBookIds = data.transactions
+            ? new Set(data.transactions.filter(t => !t.isAdjustment).map(t => t.bookId).filter(Boolean))
+            : new Set();
+        const hasDiverseBookIds = normalBookIds.size > 1;
         const isSingleLedgerImport = !hasMultipleLedgers && !hasDiverseBookIds;
 
         if (data.transactions) {
             if (isSingleLedgerImport) {
-                // 单账本导入：重新生成ID，全部指派到当前活跃账本
+                // 单账本导入：重新生成ID，普通交易全部指派到当前活跃账本
                 data.transactions.forEach((tx, idx) => {
                     tx.id = timeBase + idx;
-                    tx.bookId = activeBookId;
+                    if (!tx.isAdjustment || !tx.bookId) {
+                        tx.bookId = activeBookId;
+                    }
                 });
+                data.overwriteBookIds = [activeBookId];
             } else {
                 // 多账本导入：按名称匹配已有账本
                 const existingLedgers = loadLedgers();
@@ -414,17 +422,20 @@ async function applyImportData(mode) {
                 const bookIdMapping = {};
                 const newLedgers = [];
                 const allRemappedLedgers = [];
+                const mappedTargetBookIds = [];
 
                 (data.ledgers || []).forEach((importedLedger, i) => {
                     const existingId = existingNameMap[importedLedger.name];
                     if (existingId) {
                         bookIdMapping[importedLedger.id] = existingId;
+                        mappedTargetBookIds.push(existingId);
                         if (mode === 'overwrite') {
                             allRemappedLedgers.push({ ...importedLedger, id: existingId });
                         }
                     } else {
                         const newId = `book_${timeBase}_${i}_${Math.random().toString(36).substr(2, 9)}`;
                         bookIdMapping[importedLedger.id] = newId;
+                        mappedTargetBookIds.push(newId);
                         const newLedger = {
                             ...importedLedger,
                             id: newId,
@@ -441,7 +452,7 @@ async function applyImportData(mode) {
                     tx.id = timeBase + idx + 10000;
                     if (tx.bookId && bookIdMapping[tx.bookId]) {
                         tx.bookId = bookIdMapping[tx.bookId];
-                    } else {
+                    } else if (!tx.isAdjustment) {
                         tx.bookId = activeBookId;
                     }
                 });
@@ -449,6 +460,7 @@ async function applyImportData(mode) {
                 // 覆盖模式：替换为所有重映射后的账本
                 // 合并模式：只添加新创建的账本（已匹配的不需要新增）
                 data.ledgers = mode === 'overwrite' ? allRemappedLedgers : newLedgers;
+                data.overwriteBookIds = mappedTargetBookIds.length > 0 ? mappedTargetBookIds : [activeBookId];
             }
         }
 
@@ -482,7 +494,7 @@ async function applyImportData(mode) {
         }
 
         // 调用 store 的批量导入并等待落盘
-        await importAllData(data, mode);
+        importResult = await importAllData(data, mode) || importResult;
     } catch (e) {
         await showAlert('导入出错：' + e.message, '导入失败');
         return;
@@ -490,17 +502,22 @@ async function applyImportData(mode) {
 
     refreshMineData();
     window.dispatchEvent(new CustomEvent('data-imported'));
-    const count = data.count || (data.transactions || []).length;
     const accCount = (data.accounts || []).length;
     const summaryParts = [];
-    if (count > 0) summaryParts.push(`${count}条记录`);
-    if (accCount > 0) summaryParts.push(`${accCount}个资产`);
-    const merged = mode === 'merge' && summaryParts.length > 0 ? `（合并${summaryParts.join('、')}）` : '';
+    if (mode === 'merge') {
+        if (importResult.addedTransactions > 0) summaryParts.push(`新增${importResult.addedTransactions}条记录`);
+        if (importResult.skippedDuplicates > 0) summaryParts.push(`跳过${importResult.skippedDuplicates}条重复`);
+        if (accCount > 0) summaryParts.push(`同步${accCount}个资产`);
+    } else if (data.count > 0 || accCount > 0) {
+        if (data.count > 0) summaryParts.push(`${data.count}条记录`);
+        if (accCount > 0) summaryParts.push(`${accCount}个资产`);
+    }
+    const detail = summaryParts.length > 0 ? `（${summaryParts.join('、')}）` : '';
 
     // 导入后检查存储健康
     const health = checkStorageHealth();
     const warn = health.warning ? '\n\n⚠ ' + health.warning : '';
-    await showAlert(`数据导入成功${merged}！${warn}`);
+    await showAlert(`数据导入成功${detail}！${warn}`);
 }
 
 // ============ 解析 JSON ============
@@ -627,9 +644,11 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
     const catMap = buildCategoryMap();
     const accIdMap = { ...buildAccountIdMap(), ...extraAccIdMap };
 
-    // 构建账本名称到ID的映射
+    // 构建账本名称到ID的映射（预览阶段仅收集新账本，不直接写入数据库，避免用户取消导入后残留脏数据）
+    const existingLedgers = loadLedgers();
     const ledgerNameMap = {};
-    loadLedgers().forEach(l => { ledgerNameMap[l.name] = l.id; });
+    existingLedgers.forEach(l => { ledgerNameMap[l.name] = l.id; });
+    const pendingLedgers = [];
 
     const txs = [];
     let skipped = 0;
@@ -641,7 +660,7 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
         let amount = row['金额'] || row['amount'] || '0';
         const accountName = row['账户'] || row['account'] || '';
         const note = row['备注'] || row['描述'] || row['note'] || '';
-        const bookName = row['账本'] || row['book'] || '';
+        const bookName = String(row['账本'] || row['book'] || '').trim();
 
         let parsedDate = String(date).trim().replace(/\//g, '-');
         if (/^\d{8}$/.test(parsedDate)) {
@@ -662,26 +681,22 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
         let accountId = null;
         if (accountName && accIdMap[accountName]) accountId = accIdMap[accountName];
 
-        // 根据账本名称查找账本ID，如果不存在则创建新账本
-        let bookId = getActiveBookId() || 'book_default'; // 默认指派到当前活跃账本
+        // 根据账本名称查找账本ID，若不存在则仅在内存中暂存虚拟账本对象，待用户确认导入后落盘
+        let bookId = getActiveBookId() || 'book_default';
         if (bookName) {
             if (ledgerNameMap[bookName]) {
                 bookId = ledgerNameMap[bookName];
             } else {
-                // 账本名称不存在，创建新账本
-                const newBookId = `book_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-                const newLedger = {
-                    id: newBookId,
+                const tempBookId = `book_imp_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 6)}`;
+                pendingLedgers.push({
+                    id: tempBookId,
                     name: bookName,
                     icon: 'book-outline',
                     isDefault: false,
                     createdAt: new Date().toISOString()
-                };
-                // 保存新账本
-                saveLedger(newLedger);
-                // 更新映射
-                ledgerNameMap[bookName] = newBookId;
-                bookId = newBookId;
+                });
+                ledgerNameMap[bookName] = tempBookId;
+                bookId = tempBookId;
             }
         }
 
@@ -699,10 +714,10 @@ function parseTabularRows(rows, extraAccIdMap = {}, allowEmpty = false) {
         return allowEmpty ? { transactions: [], count: 0, skipped, ledgers: [] } : null;
     }
 
-    // 收集交易所属的账本列表
+    // 收集交易所属的账本列表（已有账本 + 暂存待创建账本）
     const distinctBookIds = [...new Set(txs.map(t => t.bookId).filter(Boolean))];
-    const allLedgers = loadLedgers();
-    const usedLedgers = allLedgers.filter(l => distinctBookIds.includes(l.id));
+    const allCandidateLedgers = [...existingLedgers, ...pendingLedgers];
+    const usedLedgers = allCandidateLedgers.filter(l => distinctBookIds.includes(l.id));
 
     return { transactions: txs, count: txs.length, skipped, ledgers: usedLedgers };
 }
@@ -1097,6 +1112,12 @@ export async function updateAiGuideSection() {
     const header = document.getElementById('aiGuideHeader');
     const modal = document.getElementById('aiGuideModal');
     if (!header) return;
+
+    // 非安卓原生平台（无 Foreground 插件）始终隐藏引导入口
+    if (!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Foreground)) {
+        header.style.display = 'none';
+        return;
+    }
 
     const aiEnabled = isAiEnabled();
 
