@@ -11,7 +11,7 @@ import {
     openModalForNew
 } from './ui.js';
 import { initCharts, triggerChartResize, initTimeframeSelector, renderSubTimeframe, updateChartsDataByRange } from './charts.js';
-import { renderAssets } from './assets.js';
+import { renderAssets, refreshCurrentAssetDetails } from './assets.js';
 import { renderMineTab, updateAiGuideSection } from './mine.js';
 
 let currentSelectedMonth = "";
@@ -161,14 +161,7 @@ window.handleAppBack = function handleAppBack() {
         return false;
     }
 
-    // 2. 检查资产详情全屏页 (#assetDetailsPage)
-    const assetDetailsPage = document.getElementById('assetDetailsPage');
-    if (assetDetailsPage && !assetDetailsPage.classList.contains('hidden')) {
-        assetDetailsPage.classList.add('hidden');
-        return false;
-    }
-
-    // 3. 检查常规 Modal 弹窗 (.modal-overlay.active)
+    // 2. 检查常规 Modal 弹窗 (.modal-overlay.active) —— 优先于底下的二级全屏页关闭
     const activeModals = Array.from(document.querySelectorAll('.modal-overlay.active'));
     if (activeModals.length > 0) {
         const topModal = activeModals[activeModals.length - 1];
@@ -196,6 +189,13 @@ window.handleAppBack = function handleAppBack() {
         } else {
             topModal.classList.remove('active');
         }
+        return false;
+    }
+
+    // 3. 检查资产详情全屏页 (#assetDetailsPage)
+    const assetDetailsPage = document.getElementById('assetDetailsPage');
+    if (assetDetailsPage && !assetDetailsPage.classList.contains('hidden')) {
+        assetDetailsPage.classList.add('hidden');
         return false;
     }
 
@@ -241,10 +241,15 @@ function refreshDataAndUI() {
     renderTransactions(groupedData);
     updateHeaderSummary(monthIncome, monthExpense);
 
-    // 仅在资产页处于激活状态时才重绘，避免明细页每次操作无谓渲染隐藏DOM
+    // 仅在资产页处于激活状态或资产详情页可见时重绘资产与详情
     const assetsTab = document.getElementById('tab-assets');
-    if (assetsTab && assetsTab.classList.contains('active')) {
+    const assetDetailsPage = document.getElementById('assetDetailsPage');
+    const isDetailOpen = assetDetailsPage && !assetDetailsPage.classList.contains('hidden');
+    if ((assetsTab && assetsTab.classList.contains('active')) || isDetailOpen) {
         renderAssets();
+    }
+    if (isDetailOpen) {
+        refreshCurrentAssetDetails();
     }
 }
 

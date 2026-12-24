@@ -1091,7 +1091,11 @@ export function openModalForNew(prefill) {
 
     // 如果有预填充数据，直接跳到金额输入步骤（转账模式已在上面打开）
     if (currentType === 'transfer') {
+        if (prefill && prefill.amount) {
+            keypadController.setAmount(prefill.amount.toString());
+        }
         if (typeToggle) typeToggle.style.visibility = 'visible';
+        updateTransferRateHint();
     } else if (prefill && (prefill.amount || prefill.category)) {
         if (prefill.amount) {
             keypadController.setAmount(prefill.amount.toString());

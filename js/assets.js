@@ -709,15 +709,39 @@ function openAssetDetails(assetId, preserveMonth = false) {
         </div>
     `;
 
+    // 根据是否为负债动态切换底部第 3 个操作按钮文案与图标
+    const transferBtnText = document.getElementById('transferAssetBtnText');
+    const transferBtnIcon = document.getElementById('transferAssetBtnIcon');
+    if (transferBtnText && transferBtnIcon) {
+        if (asset.type === 'credit') {
+            transferBtnText.textContent = '操作还款';
+            transferBtnIcon.setAttribute('name', 'cash-outline');
+        } else {
+            transferBtnText.textContent = '资产转移';
+            transferBtnIcon.setAttribute('name', 'swap-horizontal-outline');
+        }
+    }
+
     setupDetailActionListeners(assetId);
     renderAssetTransactions(assetId, transactionListContainer, currentAssetDetailMonth);
     overlay.classList.remove('hidden');
+}
+
+/**
+ * 若资产详情页当前处于打开状态，立即刷新其卡片余额与收支明细
+ */
+export function refreshCurrentAssetDetails() {
+    const overlay = document.getElementById('assetDetailsPage');
+    if (overlay && !overlay.classList.contains('hidden') && currentAssetDetailId) {
+        openAssetDetails(currentAssetDetailId, true);
+    }
 }
 
 function setupDetailActionListeners(assetId) {
     const renameBtn = document.getElementById('renameAssetBtn');
     const deleteBtn = document.getElementById('deleteAssetBtn');
     const adjustBtn = document.getElementById('adjustBalanceBtnFooter');
+    const transferBtn = document.getElementById('transferAssetBtnFooter');
 
     if (renameBtn) {
         renameBtn.onclick = async (e) => {
@@ -815,6 +839,53 @@ function setupDetailActionListeners(assetId) {
 
                 renderAssets();
                 openAssetDetails(assetId, true);
+            }
+        };
+    }
+
+    if (transferBtn) {
+        transferBtn.onclick = async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+
+            const accounts = loadAccounts();
+            const asset = accounts.find(a => a.id === assetId);
+            if (!asset) return;
+
+            if (accounts.length < 2) {
+                await showAlert(
+                    asset.type === 'credit'
+                        ? '请先添加至少一个用于还款的资产账户'
+                        : '至少需要 2 个资产账户才能进行资产转移'
+                );
+                return;
+            }
+
+            if (asset.type === 'credit') {
+                // 负债账户：操作还款（优先选用有余额的非负债账户作为转出，并预填当前欠款）
+                const sourceAcc = accounts.find(a => a.id !== asset.id && a.type !== 'credit' && (a.balance || 0) > 0)
+                    || accounts.find(a => a.id !== asset.id && a.type !== 'credit')
+                    || accounts.find(a => a.id !== asset.id);
+                const repayAmount = (asset.balance || 0) < 0 ? Math.abs(asset.balance).toFixed(2) : '';
+                window.dispatchEvent(new CustomEvent('open-add-modal', {
+                    detail: {
+                        type: 'transfer',
+                        fromAccountId: sourceAcc ? sourceAcc.id : null,
+                        toAccountId: asset.id,
+                        amount: repayAmount,
+                        note: '还款'
+                    }
+                }));
+            } else {
+                // 普通资产账户：资产转移（当前账户作为转出方）
+                const targetAcc = accounts.find(a => a.id !== asset.id);
+                window.dispatchEvent(new CustomEvent('open-add-modal', {
+                    detail: {
+                        type: 'transfer',
+                        fromAccountId: asset.id,
+                        toAccountId: targetAcc ? targetAcc.id : null
+                    }
+                }));
             }
         };
     }
