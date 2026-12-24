@@ -1,5 +1,5 @@
 import { getCategories } from './categories.js';
-import { escapeHtml } from './utils.js';
+import { escapeHtml, parseLocalDate, getISOWeekInfo } from './utils.js';
 
 let expensePieChart = null;
 let trendChart = null;
@@ -71,17 +71,6 @@ function initToggleEvents() {
 export function triggerChartResize() {
     if (expensePieChart) expensePieChart.resize();
     if (trendChart) trendChart.resize();
-}
-
-/**
- * 获取年份的第几周 (ISO 8601)
- */
-function getWeekNumber(d) {
-    const date = new Date(d.getTime());
-    date.setHours(0, 0, 0, 0);
-    date.setDate(date.getDate() + 3 - (date.getDay() + 6) % 7);
-    const week1 = new Date(date.getFullYear(), 0, 4);
-    return 1 + Math.round(((date.getTime() - week1.getTime()) / 86400000 - 3 + (week1.getDay() + 6) % 7) / 7);
 }
 
 function getNaturalWeekRange(offset = 0) {
@@ -185,16 +174,16 @@ function generatePeriods(timeframe, flatTransactions) {
         if (timeframe === 'week') {
             rangeObj = getNaturalWeekRange(i);
             rangeObj.type = 'daily';
-            const rangeYear = parseInt(rangeObj.dates[0].substring(0, 4));
             const todayYear = new Date().getFullYear();
             if (i === 0) label = "本周";
             else if (i === 1) label = "上周";
             else {
-                const w = getWeekNumber(new Date(rangeObj.dates[0]));
-                if (rangeYear === todayYear) {
+                const startDate = parseLocalDate(rangeObj.dates[0]) || new Date();
+                const { year: isoYear, week: w } = getISOWeekInfo(startDate);
+                if (isoYear === todayYear) {
                     label = `${String(w).padStart(2, '0')}周`;
                 } else {
-                    label = `${rangeYear}年${String(w).padStart(2, '0')}周`;
+                    label = `${isoYear}年${String(w).padStart(2, '0')}周`;
                 }
             }
             rangeStartStr = rangeObj.dates[0];
@@ -314,7 +303,7 @@ export function renderSubTimeframe(timeframe, flatTransactions, onSelect, should
 
 // ============== 图表绘制 ==============
 
-function buildPieData(filteredTx, type = 'expense') {
+export function buildPieData(filteredTx, type = 'expense') {
     const catMap = {};
     filteredTx.forEach(t => {
         if (t.type === type) {
@@ -327,15 +316,12 @@ function buildPieData(filteredTx, type = 'expense') {
         value: catMap[k].toFixed(2)
     }));
     
-    data.sort((a, b) => b.value - a.value);
+    data.sort((a, b) => parseFloat(b.value) - parseFloat(a.value));
     return data;
 }
 
 export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
     if (!expensePieChart || !trendChart || !rangeObj) return;
-    
-    const dateSummaryObj = document.getElementById('chartDateSummary');
-    if (dateSummaryObj) dateSummaryObj.textContent = rangeObj.label;
 
     const rankingContainer = document.getElementById('categoryRankingList');
     if (rankingContainer) rankingContainer.innerHTML = '';
@@ -418,19 +404,16 @@ export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
             itemHeight: 10,
             textStyle: { fontSize: 12, color: '#666' }
         },
-        color: pieData.map((item, index) => {
-            // 占比越多越深 (More share -> Darker)
-            // 按照种类数平分灰度梯度 (Even distribution based on rank)
-            const count = pieData.length;
-            if (count <= 1) return '#000'; // 唯一项设为黑色
-            
-            // 0 是最大占比 -> 最深 (0)
-            // count-1 是最小占比 -> 最浅 (220)
-            const grayValue = Math.floor(0 + (index / (count - 1)) * (220 - 0));
-            
-            const hex = grayValue.toString(16).padStart(2, '0');
-            return `#${hex}${hex}${hex}`;
-        }),
+        color: pieData.length > 0
+            ? pieData.map((item, index) => {
+                // 占比越多越深，按照种类数平分灰度梯度
+                const count = pieData.length;
+                if (count <= 1) return '#000';
+                const grayValue = Math.floor((index / (count - 1)) * 220);
+                const hex = grayValue.toString(16).padStart(2, '0');
+                return `#${hex}${hex}${hex}`;
+            })
+            : ['#e5e5ea'],
         series: [
             {
                 type: 'pie',
@@ -446,14 +429,14 @@ export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
             }
         ]
     };
-    expensePieChart.setOption(pieOption);
+    expensePieChart.setOption(pieOption, true);
 
     // ====== 3.5 渲染排行榜 ======
     const rankingData = buildPieData(filteredTx, currentRankingType);
     const rankingTotal = currentRankingType === 'expense' ? totalRangeExpense : totalRangeIncome;
 
     if (rankingContainer) {
-        if (rankingData.length === 0 || (rankingData.length === 1 && rankingData[0].value === 0)) {
+        if (rankingData.length === 0 || (rankingData.length === 1 && parseFloat(rankingData[0].value) === 0)) {
             rankingContainer.innerHTML = '<div class="empty-state" style="padding: 20px 0;">暂无数据</div>';
         } else {
             const listHtml = rankingData.map((item, index) => {
@@ -537,7 +520,7 @@ export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
             }
         ]
     };
-    trendChart.setOption(trendOption);
+    trendChart.setOption(trendOption, true);
 }
 
 // 初始化顶部的大 Segment 切换
@@ -548,6 +531,8 @@ export function initTimeframeSelector(onTimeframeChange) {
             btns.forEach(b => b.classList.remove('active'));
             e.target.classList.add('active');
             
+            // 切换主时间维度时重置次级偏移为当前周期（本周/本月/本季/今年）
+            currentSubTimeframeOffset = 0;
             const tf = e.target.getAttribute('data-time');
             if(onTimeframeChange) onTimeframeChange(tf);
         });
