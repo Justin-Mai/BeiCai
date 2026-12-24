@@ -2,6 +2,8 @@
  * 自定义日期/月份选择器 - 替代原生 input[type=month/date]
  */
 
+import { parseLocalDate } from './utils.js';
+
 function ensureDialogContainer() {
     let container = document.getElementById('customDialogContainer');
     if (!container) {
@@ -117,7 +119,10 @@ export function openMonthPicker(currentMonth, onConfirm, options = {}) {
 export function openDatePicker(currentDate, onConfirm) {
     const container = ensureDialogContainer();
 
-    let [year, month, day] = currentDate.split('-').map(Number);
+    const parsedDate = parseLocalDate(currentDate) || new Date();
+    let year = parsedDate.getFullYear();
+    let month = parsedDate.getMonth() + 1;
+    let day = parsedDate.getDate();
 
     function getDaysInMonth(y, m) {
         return new Date(y, m, 0).getDate();
@@ -164,9 +169,9 @@ export function openDatePicker(currentDate, onConfirm) {
         const firstDayOfWeek = new Date(year, month - 1, 1).getDay();
         day = Math.min(day, daysInMonth);
 
-        // 保留星期头，替换日期部分
-        const headers = dayGrid.querySelectorAll('.picker-day-header, .picker-day-empty, .picker-day-item');
-        headers.forEach(el => el.remove());
+        // 保留星期头，仅替换日期格子
+        const items = dayGrid.querySelectorAll('.picker-day-empty, .picker-day-item');
+        items.forEach(el => el.remove());
 
         // 空白占位
         for (let i = 0; i < firstDayOfWeek; i++) {
