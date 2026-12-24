@@ -5,6 +5,7 @@ import {
     migrateTransactions, getActiveBook, migrateLedgerData,
     getUserProfile, saveUserProfile,
     isAiEnabled, setAiEnabled,
+    getAiBookConfig, saveAiBookConfig,
     isFgServiceDisabled, setFgServiceDisabled,
     getInstallDate, setInstallDate,
     getCustomCategories,
@@ -16,6 +17,7 @@ import { initAvatarCrop } from './avatar-crop.js';
 import { getCategories } from './categories.js';
 import { ASSET_PRESETS, ASSET_TYPE_ICONS, matchBrandIconByName } from './assets.js';
 import { escapeHtml, getLocalDateCompact } from './utils.js';
+import { CLOUD_PROVIDER_PRESETS, getEngineModeLabel, syncAiConfigToNative, testCloudConnection } from './ai-book.js';
 
 const EXPORT_ASSET_TYPE_LABELS = {
     'cash': '资金账户',
@@ -1203,65 +1205,366 @@ function setupMineEvents() {
                 // 更新引导区域显示
                 updateAiGuideSection();
             };
-
-            // 初始化引导区域
-            updateAiGuideSection();
         }
     }
+
+    // 更新 AI 自动记账引擎摘要并绑定全平台配置弹窗
+    updateAiGuideSection();
 }
 
 let aiGuideEventsBound = false;
+let modelProgressListenerBound = false;
+
+function formatBytesMB(bytes) {
+    if (!bytes || bytes <= 0) return '0 MB';
+    const mb = bytes / (1024 * 1024);
+    return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+}
+
+function readAiConfigFromModal() {
+    const modeChip = document.querySelector('#aiEngineModeGroup .ai-chip.active');
+    const backendChip = document.querySelector('#aiLocalBackendGroup .ai-chip.active');
+    const cloudProviderChip = document.querySelector('#aiCloudPresetGroup .ai-chip.active');
+    const presetKey = cloudProviderChip ? cloudProviderChip.dataset.preset : null;
+    const baseUrl = (document.getElementById('aiCloudBaseUrlInput')?.value || '').trim();
+    const detectedProvider = presetKey && CLOUD_PROVIDER_PRESETS[presetKey]
+        ? CLOUD_PROVIDER_PRESETS[presetKey].provider
+        : (baseUrl.includes('googleapis.com') ? 'gemini' : 'openai');
+
+    return {
+        engineMode: modeChip ? modeChip.dataset.mode : 'hybrid',
+        confidenceThreshold: 0.75,
+        local: {
+            enabled: !!document.getElementById('aiLocalEnabledSwitch')?.checked,
+            backend: backendChip ? backendChip.dataset.backend : 'gpu',
+            visionEnabled: !!document.getElementById('aiLocalVisionSwitch')?.checked,
+            modelUrl: (document.getElementById('aiLocalModelUrlInput')?.value || '').trim()
+        },
+        cloud: {
+            enabled: !!document.getElementById('aiCloudEnabledSwitch')?.checked,
+            provider: detectedProvider,
+            baseUrl: baseUrl || 'https://generativelanguage.googleapis.com',
+            apiKey: (document.getElementById('aiCloudApiKeyInput')?.value || '').trim(),
+            model: (document.getElementById('aiCloudModelInput')?.value || '').trim() || 'gemini-2.5-flash',
+            sendImage: !!document.getElementById('aiCloudSendImageSwitch')?.checked
+        }
+    };
+}
+
+function populateAiConfigModal(cfg) {
+    document.querySelectorAll('#aiEngineModeGroup .ai-chip').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.mode === cfg.engineMode);
+    });
+
+    const localEnabledEl = document.getElementById('aiLocalEnabledSwitch');
+    if (localEnabledEl) localEnabledEl.checked = !!cfg.local?.enabled;
+    document.querySelectorAll('#aiLocalBackendGroup .ai-chip').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.backend === (cfg.local?.backend || 'gpu'));
+    });
+    const localVisionEl = document.getElementById('aiLocalVisionSwitch');
+    if (localVisionEl) localVisionEl.checked = !!cfg.local?.visionEnabled;
+    const localUrlEl = document.getElementById('aiLocalModelUrlInput');
+    if (localUrlEl) localUrlEl.value = cfg.local?.modelUrl || '';
+
+    const cloudEnabledEl = document.getElementById('aiCloudEnabledSwitch');
+    if (cloudEnabledEl) cloudEnabledEl.checked = !!cfg.cloud?.enabled;
+    const cloudBaseUrlEl = document.getElementById('aiCloudBaseUrlInput');
+    if (cloudBaseUrlEl) cloudBaseUrlEl.value = cfg.cloud?.baseUrl || '';
+    const cloudApiKeyEl = document.getElementById('aiCloudApiKeyInput');
+    if (cloudApiKeyEl) cloudApiKeyEl.value = cfg.cloud?.apiKey || '';
+    const cloudModelEl = document.getElementById('aiCloudModelInput');
+    if (cloudModelEl) cloudModelEl.value = cfg.cloud?.model || '';
+    const cloudSendImgEl = document.getElementById('aiCloudSendImageSwitch');
+    if (cloudSendImgEl) cloudSendImgEl.checked = cfg.cloud?.sendImage !== false;
+
+    const matchedPreset = Object.entries(CLOUD_PROVIDER_PRESETS).find(([, p]) =>
+        (cfg.cloud?.baseUrl || '').startsWith(p.baseUrl.replace(/\/v1$/, ''))
+    );
+    document.querySelectorAll('#aiCloudPresetGroup .ai-chip').forEach(btn => {
+        btn.classList.toggle('active', matchedPreset ? btn.dataset.preset === matchedPreset[0] : (cfg.cloud?.provider === 'gemini' && btn.dataset.preset === 'gemini'));
+    });
+
+    const summaryEl = document.getElementById('aiEngineModeSummary');
+    if (summaryEl) summaryEl.textContent = getEngineModeLabel(cfg.engineMode);
+}
+
+async function refreshLocalModelStatusUI() {
+    const statusBox = document.getElementById('aiLocalModelStatus');
+    const plugin = window.Capacitor?.Plugins?.AutoBook;
+    if (!statusBox || !plugin || typeof plugin.getLocalModelStatus !== 'function') return;
+    try {
+        const status = await plugin.getLocalModelStatus();
+        if (status && status.installed) {
+            const visionTag = status.supportsVisionHint ? ' · 支持视觉' : ' · 文本模型';
+            statusBox.textContent = `已安装：${status.fileName}（${formatBytesMB(status.sizeBytes)}${visionTag}）`;
+        } else {
+            statusBox.textContent = '模型状态：未安装（可导入本地 .task / .litertlm 模型或粘贴直链下载）';
+        }
+    } catch (e) {
+        statusBox.textContent = '模型状态：获取失败';
+    }
+}
 
 /**
- * 更新 AI 记引导区域
+ * 更新「自动记账与 AI 识别」入口与三路线配置弹窗（全平台可用）
  */
 export async function updateAiGuideSection() {
     const header = document.getElementById('aiGuideHeader');
     const modal = document.getElementById('aiGuideModal');
     if (!header) return;
 
-    // 非安卓原生平台（无 Foreground 插件）始终隐藏引导入口
-    if (!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Foreground)) {
-        header.style.display = 'none';
-        return;
-    }
+    const isNativeAndroid = !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AutoBook);
+    const cfg = getAiBookConfig();
 
-    const aiEnabled = isAiEnabled();
-
-    // 未开启AI记：显示灰色，不可点击
-    if (!aiEnabled) {
-        header.style.display = 'flex';
-        header.style.opacity = '0.4';
-        header.style.pointerEvents = 'none';
-        return;
-    }
-
-    // 已开启AI记：正常显示，可点击打开弹窗
     header.style.display = 'flex';
     header.style.opacity = '1';
     header.style.pointerEvents = 'auto';
+    const summaryEl = document.getElementById('aiEngineModeSummary');
+    if (summaryEl) summaryEl.textContent = getEngineModeLabel(cfg.engineMode);
+
+    // 区分安卓原生与 Web 环境显示
+    const permSection = document.getElementById('aiAndroidPermSection');
+    const localPanel = document.getElementById('aiLocalAndroidPanel');
+    const localWebNotice = document.getElementById('aiLocalWebNotice');
+    const localSwitchWrap = document.getElementById('aiLocalSwitchWrap');
+    if (permSection) permSection.style.display = isNativeAndroid ? 'block' : 'none';
+    if (localPanel) localPanel.style.display = isNativeAndroid ? 'block' : 'none';
+    if (localWebNotice) localWebNotice.style.display = isNativeAndroid ? 'none' : 'block';
+    if (localSwitchWrap) localSwitchWrap.style.display = isNativeAndroid ? 'inline-block' : 'none';
 
     if (aiGuideEventsBound) return;
     aiGuideEventsBound = true;
 
-    // 点击打开弹窗
+    const localFeedback = document.getElementById('aiLocalFeedback');
+    const cloudFeedback = document.getElementById('aiCloudFeedback');
+    const progressWrap = document.getElementById('aiModelProgressWrap');
+    const progressBar = document.getElementById('aiModelProgressBar');
+    const progressText = document.getElementById('aiModelProgressText');
+    const cancelDownloadBtn = document.getElementById('aiCancelDownloadBtn');
+    const downloadBtn = document.getElementById('aiDownloadModelBtn');
+
     header.onclick = () => {
+        populateAiConfigModal(getAiBookConfig());
+        if (localFeedback) localFeedback.textContent = '';
+        if (cloudFeedback) cloudFeedback.textContent = '';
         if (modal) modal.classList.add('active');
-        updateGuideAccessibilityStatus();
+        if (isNativeAndroid) {
+            updateGuideAccessibilityStatus();
+            refreshLocalModelStatusUI();
+        }
     };
 
-    // 关闭弹窗
     const closeBtn = document.getElementById('closeAiGuideModal');
-    if (closeBtn) {
-        closeBtn.onclick = () => { modal.classList.remove('active'); };
-    }
+    if (closeBtn) closeBtn.onclick = () => { modal.classList.remove('active'); };
     if (modal) {
         modal.onclick = (e) => {
             if (e.target === modal) modal.classList.remove('active');
         };
     }
 
-    // 点击跳转到无障碍设置
+    // 引擎模式单选
+    document.querySelectorAll('#aiEngineModeGroup .ai-chip').forEach(btn => {
+        btn.onclick = () => {
+            document.querySelectorAll('#aiEngineModeGroup .ai-chip').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+        };
+    });
+
+    // 端侧推理后端单选
+    document.querySelectorAll('#aiLocalBackendGroup .ai-chip').forEach(btn => {
+        btn.onclick = () => {
+            document.querySelectorAll('#aiLocalBackendGroup .ai-chip').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+        };
+    });
+
+    // 云端预设快速填充
+    document.querySelectorAll('#aiCloudPresetGroup .ai-chip').forEach(btn => {
+        btn.onclick = () => {
+            const preset = CLOUD_PROVIDER_PRESETS[btn.dataset.preset];
+            if (!preset) return;
+            document.querySelectorAll('#aiCloudPresetGroup .ai-chip').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            document.getElementById('aiCloudBaseUrlInput').value = preset.baseUrl;
+            document.getElementById('aiCloudModelInput').value = preset.model;
+            document.getElementById('aiCloudSendImageSwitch').checked = preset.sendImage;
+        };
+    });
+
+    // API Key 显隐切换
+    const toggleKeyBtn = document.getElementById('aiToggleKeyBtn');
+    const keyInput = document.getElementById('aiCloudApiKeyInput');
+    if (toggleKeyBtn && keyInput) {
+        toggleKeyBtn.onclick = () => {
+            const isPwd = keyInput.type === 'password';
+            keyInput.type = isPwd ? 'text' : 'password';
+            toggleKeyBtn.innerHTML = `<ion-icon name="${isPwd ? 'eye-off-outline' : 'eye-outline'}"></ion-icon>`;
+        };
+    }
+
+    // 云端连接测试
+    const testCloudBtn = document.getElementById('aiTestCloudBtn');
+    if (testCloudBtn) {
+        testCloudBtn.onclick = async () => {
+            const cfgNow = readAiConfigFromModal();
+            testCloudBtn.disabled = true;
+            if (cloudFeedback) {
+                cloudFeedback.style.color = '#666';
+                cloudFeedback.textContent = '正在测试连接...';
+            }
+            const res = await testCloudConnection(cfgNow);
+            testCloudBtn.disabled = false;
+            if (cloudFeedback) {
+                cloudFeedback.style.color = res.ok ? '#1a7f37' : '#d1242f';
+                cloudFeedback.textContent = res.message || (res.ok ? '连接成功' : '连接失败');
+            }
+        };
+    }
+
+    // 保存三路线配置
+    const saveBtn = document.getElementById('saveAiBookConfigBtn');
+    if (saveBtn) {
+        saveBtn.onclick = async () => {
+            const nextCfg = readAiConfigFromModal();
+            await saveAiBookConfig(nextCfg);
+            await syncAiConfigToNative(nextCfg);
+            const sumEl = document.getElementById('aiEngineModeSummary');
+            if (sumEl) sumEl.textContent = getEngineModeLabel(nextCfg.engineMode);
+            if (modal) modal.classList.remove('active');
+            await showAlert('AI 自动记账配置已保存。API Key 仅保留在本机，不会随备份导出。', '已保存');
+        };
+    }
+
+    // 安卓原生权限与模型管理事件
+    if (isNativeAndroid) {
+        const plugin = window.Capacitor.Plugins.AutoBook;
+        if (!modelProgressListenerBound && typeof plugin.addListener === 'function') {
+            modelProgressListenerBound = true;
+            plugin.addListener('modelDownloadProgress', (evt) => {
+                if (progressWrap) progressWrap.style.display = 'block';
+                const pct = evt.percent >= 0 ? evt.percent : 0;
+                if (progressBar) progressBar.style.width = `${pct}%`;
+                if (progressText) {
+                    const label = evt.phase === 'import' ? '正在导入' : '正在下载';
+                    progressText.textContent = evt.total > 0
+                        ? `${label} ${pct}%（${formatBytesMB(evt.loaded)} / ${formatBytesMB(evt.total)}）`
+                        : `${label} ${formatBytesMB(evt.loaded)}...`;
+                }
+            });
+        }
+
+        const importModelBtn = document.getElementById('aiImportModelBtn');
+        if (importModelBtn) {
+            importModelBtn.onclick = async () => {
+                importModelBtn.disabled = true;
+                if (localFeedback) localFeedback.textContent = '请选择 .task / .litertlm / .bin 模型文件...';
+                try {
+                    const res = await plugin.importLocalModel();
+                    if (progressWrap) progressWrap.style.display = 'none';
+                    if (res && res.success) {
+                        await refreshLocalModelStatusUI();
+                        if (localFeedback) {
+                            localFeedback.style.color = '#1a7f37';
+                            localFeedback.textContent = `导入成功：${res.fileName}`;
+                        }
+                    } else if (!res?.cancelled && localFeedback) {
+                        localFeedback.style.color = '#d1242f';
+                        localFeedback.textContent = res?.message || '导入失败';
+                    }
+                } catch (e) {
+                    if (localFeedback) {
+                        localFeedback.style.color = '#d1242f';
+                        localFeedback.textContent = `导入异常：${e.message}`;
+                    }
+                } finally {
+                    importModelBtn.disabled = false;
+                }
+            };
+        }
+
+        if (downloadBtn) {
+            downloadBtn.onclick = async () => {
+                const url = (document.getElementById('aiLocalModelUrlInput')?.value || '').trim();
+                if (!url) {
+                    await showAlert('请先粘贴有效的 Gemma .task / .litertlm 模型直链。');
+                    return;
+                }
+                downloadBtn.disabled = true;
+                if (cancelDownloadBtn) cancelDownloadBtn.style.display = 'inline-block';
+                if (progressWrap) progressWrap.style.display = 'block';
+                if (localFeedback) {
+                    localFeedback.style.color = '#666';
+                    localFeedback.textContent = '开始下载模型...';
+                }
+                try {
+                    const res = await plugin.downloadLocalModel({ url });
+                    if (res && res.success) {
+                        await refreshLocalModelStatusUI();
+                        if (localFeedback) {
+                            localFeedback.style.color = '#1a7f37';
+                            localFeedback.textContent = `下载完成：${res.fileName}`;
+                        }
+                    } else if (localFeedback) {
+                        localFeedback.style.color = '#d1242f';
+                        localFeedback.textContent = res?.message || '下载失败';
+                    }
+                } finally {
+                    downloadBtn.disabled = false;
+                    if (cancelDownloadBtn) cancelDownloadBtn.style.display = 'none';
+                    if (progressWrap) progressWrap.style.display = 'none';
+                }
+            };
+        }
+
+        if (cancelDownloadBtn) {
+            cancelDownloadBtn.onclick = async () => {
+                await plugin.cancelModelDownload();
+            };
+        }
+
+        const deleteModelBtn = document.getElementById('aiDeleteModelBtn');
+        if (deleteModelBtn) {
+            deleteModelBtn.onclick = async () => {
+                const confirmed = await showConfirm('确定删除已安装的本地 Gemma 模型文件以释放存储空间吗？');
+                if (!confirmed) return;
+                await plugin.deleteLocalModel();
+                await refreshLocalModelStatusUI();
+                if (localFeedback) {
+                    localFeedback.style.color = '#666';
+                    localFeedback.textContent = '已删除本地模型文件';
+                }
+            };
+        }
+
+        const testLocalBtn = document.getElementById('aiTestLocalModelBtn');
+        if (testLocalBtn) {
+            testLocalBtn.onclick = async () => {
+                testLocalBtn.disabled = true;
+                if (localFeedback) {
+                    localFeedback.style.color = '#666';
+                    localFeedback.textContent = '正在加载模型并运行示例推理（首次较慢）...';
+                }
+                try {
+                    await syncAiConfigToNative(readAiConfigFromModal());
+                    const res = await plugin.testLocalModel();
+                    if (res && res.success) {
+                        const p = res.parsed || {};
+                        if (localFeedback) {
+                            localFeedback.style.color = '#1a7f37';
+                            localFeedback.textContent = `测试成功（${res.latencyMs}ms）：${p.category || ''} ¥${p.amount || ''} · ${p.merchant || ''} · ${p.paymentMethod || ''}`;
+                        }
+                    } else if (localFeedback) {
+                        localFeedback.style.color = '#d1242f';
+                        localFeedback.textContent = res?.message || '本地模型测试失败';
+                    }
+                } finally {
+                    testLocalBtn.disabled = false;
+                }
+            };
+        }
+    }
+
+    // 权限跳转按钮
     const accEl = document.getElementById('guideAccessibility');
     if (accEl) {
         accEl.onclick = async () => {
@@ -1272,7 +1575,6 @@ export async function updateAiGuideSection() {
         };
     }
 
-    // 点击跳转到应用详情设置（自启动管理）
     const autoStartEl = document.getElementById('guideAutoStart');
     if (autoStartEl) {
         autoStartEl.onclick = async () => {
@@ -1282,7 +1584,6 @@ export async function updateAiGuideSection() {
         };
     }
 
-    // 点击跳转到应用详情设置（权限管理）
     const appManageEl = document.getElementById('guideAppManage');
     if (appManageEl) {
         appManageEl.onclick = async () => {

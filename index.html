@@ -255,10 +255,11 @@
                             <span class="toggle-slider"></span>
                         </label>
                     </div>
-                    <!-- AI记引导设置 -->
-                    <div class="menu-item" id="aiGuideHeader" style="display:none;">
-                        <ion-icon name="settings-outline"></ion-icon>
-                        <span class="menu-text">自动记账设置</span>
+                    <!-- 自动记账与 AI 识别（全平台可见） -->
+                    <div class="menu-item" id="aiGuideHeader">
+                        <ion-icon name="sparkles-outline"></ion-icon>
+                        <span class="menu-text">自动记账与 AI 识别</span>
+                        <span class="menu-val" id="aiEngineModeSummary">混合智能</span>
                         <ion-icon name="chevron-forward-outline" class="menu-arrow"></ion-icon>
                     </div>
                 </div>
@@ -276,8 +277,11 @@
                         <button class="type-btn" data-type="income">收入</button>
                         <button class="type-btn" data-type="transfer">转账</button>
                     </div>
-                    <!-- Empty div to balance flex space -->
-                    <div style="width: 32px;"></div>
+                    <!-- Scan receipt AI button -->
+                    <button id="scanReceiptBtn" class="icon-btn" title="选图/拍照 AI 识账" style="width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;">
+                        <ion-icon name="scan-outline"></ion-icon>
+                    </button>
+                    <input type="file" id="receiptImageInput" accept="image/*" style="display: none;">
                 </div>
 
                 <div class="modal-body add-tx-body">
@@ -304,6 +308,7 @@
 
                     <!-- Step 2: Amount Input & Keypad (Hidden initially) -->
                     <div id="stepAmount" class="hidden">
+                        <div id="aiSourceBadge" class="ai-source-badge hidden"></div>
                         <!-- 转账账户选择栏（仅转账模式显示） -->
                         <div id="transferAccountsBar" class="transfer-accounts-bar hidden">
                             <div class="transfer-account-box" id="transferFromBox">
@@ -569,38 +574,151 @@
             </div>
         </div>
 
-        <!-- 自动记账设置弹窗 -->
+        <!-- 自动记账与三路线 AI 配置弹窗 -->
         <div id="aiGuideModal" class="modal-overlay" style="display: flex; align-items: center; justify-content: center;">
-            <div class="dialog-box" style="width: 85%; max-width: 340px; padding: 24px 20px 16px;">
-                <div class="dialog-title">自动记账设置</div>
-                <div style="margin-top: 16px;">
-                    <div class="menu-item" id="guideAppManage" style="cursor:pointer;padding:12px 0;border-bottom:1px solid #f0f0f0;">
-                        <ion-icon name="apps-outline" style="color:#2196F3;"></ion-icon>
-                        <div style="margin-left:12px;flex:1;">
-                            <div style="font-size:15px;">权限管理</div>
-                            <div style="font-size:12px;color:#999;margin-top:2px;">允许应用获取权限</div>
+            <div class="dialog-box ai-config-modal">
+                <div class="ai-modal-header">
+                    <div class="dialog-title" style="margin: 0; text-align: left;">自动记账与 AI 识别</div>
+                    <button class="icon-btn" id="closeAiGuideModal" style="width: 32px; height: 32px;">
+                        <ion-icon name="close-outline"></ion-icon>
+                    </button>
+                </div>
+
+                <div class="ai-modal-scroll">
+                    <!-- 安卓系统权限区（Web 端自动隐藏） -->
+                    <div id="aiAndroidPermSection" class="ai-section-card" style="display: none;">
+                        <div class="ai-section-title">系统权限（路线 1 · 离线直读/截图）</div>
+                        <div class="menu-item ai-perm-item" id="guideAppManage">
+                            <ion-icon name="apps-outline"></ion-icon>
+                            <div class="ai-perm-info">
+                                <div class="ai-perm-name">权限管理</div>
+                                <div class="ai-perm-desc">允许应用获取通知与后台权限</div>
+                            </div>
+                            <ion-icon name="chevron-forward-outline" class="ai-perm-arrow"></ion-icon>
                         </div>
-                        <ion-icon name="chevron-forward-outline" style="color:#ccc;font-size:16px;"></ion-icon>
+                        <div class="menu-item ai-perm-item" id="guideAutoStart">
+                            <ion-icon name="power-outline"></ion-icon>
+                            <div class="ai-perm-info">
+                                <div class="ai-perm-name">自启动权限</div>
+                                <div class="ai-perm-desc">避免系统杀掉无障碍与常驻服务</div>
+                            </div>
+                            <ion-icon name="chevron-forward-outline" class="ai-perm-arrow"></ion-icon>
+                        </div>
+                        <div class="menu-item ai-perm-item" id="guideAccessibility" style="border-bottom: none;">
+                            <ion-icon name="accessibility-outline" id="guideAccIcon"></ion-icon>
+                            <div class="ai-perm-info">
+                                <div class="ai-perm-name" id="guideAccText">无障碍权限</div>
+                                <div class="ai-perm-desc" id="guideAccDesc">开启无障碍直读与静默截图</div>
+                            </div>
+                            <span class="ai-perm-status" id="guideAccAction"></span>
+                        </div>
                     </div>
-                    <div class="menu-item" id="guideAutoStart" style="cursor:pointer;padding:12px 0;border-bottom:1px solid #f0f0f0;">
-                        <ion-icon name="power-outline" style="color:#FF9800;"></ion-icon>
-                        <div style="margin-left:12px;flex:1;">
-                            <div style="font-size:15px;">自启动权限</div>
-                            <div style="font-size:12px;color:#999;margin-top:2px;">开启应用自启动(避免无障碍关闭)</div>
+
+                    <!-- 引擎调度策略 -->
+                    <div class="ai-section-card">
+                        <div class="ai-section-title">识别引擎模式</div>
+                        <div class="ai-chip-group" id="aiEngineModeGroup">
+                            <button type="button" class="ai-chip active" data-mode="hybrid">混合智能</button>
+                            <button type="button" class="ai-chip" data-mode="rule">仅规则+OCR</button>
+                            <button type="button" class="ai-chip" data-mode="local_gemma">端侧 Gemma</button>
+                            <button type="button" class="ai-chip" data-mode="cloud">云端多模态</button>
                         </div>
-                        <ion-icon name="chevron-forward-outline" style="color:#ccc;font-size:16px;"></ion-icon>
+                        <div class="ai-hint">混合智能：优先离线无障碍直读与空间 OCR，置信度不足时自动调用已启用的端侧 Gemma 或云端 API。</div>
                     </div>
-                    <div class="menu-item" id="guideAccessibility" style="cursor:pointer;padding:12px 0;">
-                        <ion-icon name="accessibility-outline" style="color:#4CAF50;" id="guideAccIcon"></ion-icon>
-                        <div style="margin-left:12px;flex:1;">
-                            <div style="font-size:15px;" id="guideAccText">无障碍权限</div>
-                            <div style="font-size:12px;color:#999;margin-top:2px;" id="guideAccDesc">开启屏幕识别功能</div>
+
+                    <!-- 路线 2：端侧离线 Gemma 模型 -->
+                    <div class="ai-section-card">
+                        <div class="ai-section-header">
+                            <div class="ai-section-title" style="margin: 0;">路线 2 · 端侧离线 Gemma 模型</div>
+                            <label class="toggle-switch" id="aiLocalSwitchWrap">
+                                <input type="checkbox" id="aiLocalEnabledSwitch">
+                                <span class="toggle-slider"></span>
+                            </label>
                         </div>
-                        <span style="font-size:13px;" id="guideAccAction"></span>
+                        <div id="aiLocalWebNotice" class="ai-hint" style="display: none; margin-top: 8px;">
+                            端侧 Gemma 模型（MediaPipe / LiteRT）仅在安卓 App 内支持运行，不打入安装包，支持本地导入或按需下载。
+                        </div>
+                        <div id="aiLocalAndroidPanel">
+                            <div class="ai-status-box" id="aiLocalModelStatus">模型状态：未安装</div>
+                            <div class="ai-row-between">
+                                <span class="ai-label">推理后端</span>
+                                <div class="ai-chip-group compact" id="aiLocalBackendGroup">
+                                    <button type="button" class="ai-chip active" data-backend="gpu">GPU</button>
+                                    <button type="button" class="ai-chip" data-backend="cpu">CPU</button>
+                                </div>
+                            </div>
+                            <label class="ai-check-row">
+                                <input type="checkbox" id="aiLocalVisionSwitch">
+                                <span>启用截图视觉输入（仅 Gemma 3n 等多模态模型）</span>
+                            </label>
+                            <div class="ai-btn-row">
+                                <button type="button" class="ai-btn" id="aiImportModelBtn">导入本地模型</button>
+                                <button type="button" class="ai-btn" id="aiTestLocalModelBtn">测试模型</button>
+                                <button type="button" class="ai-btn danger" id="aiDeleteModelBtn">删除</button>
+                            </div>
+                            <div class="ai-input-group" style="margin-top: 10px;">
+                                <input type="url" class="ai-input" id="aiLocalModelUrlInput" placeholder="可选：粘贴 .task / .litertlm 模型直链">
+                                <div class="ai-btn-row" style="margin-top: 6px;">
+                                    <button type="button" class="ai-btn" id="aiDownloadModelBtn">链接下载</button>
+                                    <button type="button" class="ai-btn" id="aiCancelDownloadBtn" style="display: none;">取消下载</button>
+                                </div>
+                            </div>
+                            <div class="ai-progress-wrap" id="aiModelProgressWrap" style="display: none;">
+                                <div class="ai-progress-track"><div class="ai-progress-bar" id="aiModelProgressBar"></div></div>
+                                <div class="ai-progress-text" id="aiModelProgressText">准备中...</div>
+                            </div>
+                            <div class="ai-feedback" id="aiLocalFeedback"></div>
+                        </div>
+                    </div>
+
+                    <!-- 路线 3：可选 BYOK 云端多模态 API -->
+                    <div class="ai-section-card">
+                        <div class="ai-section-header">
+                            <div class="ai-section-title" style="margin: 0;">路线 3 · 云端多模态 API（默认关闭）</div>
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="aiCloudEnabledSwitch">
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                        <div class="ai-privacy-tip">
+                            隐私承诺：默认完全离线。开启后直连你自配的接口；API Key 仅保存在本机，不会写入导出备份。
+                        </div>
+                        <div class="ai-chip-group compact" id="aiCloudPresetGroup" style="margin-top: 8px;">
+                            <button type="button" class="ai-chip" data-preset="gemini">Gemini</button>
+                            <button type="button" class="ai-chip" data-preset="openai">OpenAI</button>
+                            <button type="button" class="ai-chip" data-preset="qwen">通义千问</button>
+                            <button type="button" class="ai-chip" data-preset="deepseek">DeepSeek</button>
+                        </div>
+                        <div class="ai-field">
+                            <label class="ai-label">接口 Base URL</label>
+                            <input type="url" class="ai-input" id="aiCloudBaseUrlInput" placeholder="https://generativelanguage.googleapis.com">
+                        </div>
+                        <div class="ai-field">
+                            <label class="ai-label">API Key</label>
+                            <div class="ai-key-wrap">
+                                <input type="password" class="ai-input" id="aiCloudApiKeyInput" placeholder="仅本机存储，不随备份导出" autocomplete="off">
+                                <button type="button" class="ai-eye-btn" id="aiToggleKeyBtn" title="显示/隐藏">
+                                    <ion-icon name="eye-outline"></ion-icon>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="ai-field">
+                            <label class="ai-label">模型名称</label>
+                            <input type="text" class="ai-input" id="aiCloudModelInput" placeholder="gemini-2.5-flash">
+                        </div>
+                        <label class="ai-check-row">
+                            <input type="checkbox" id="aiCloudSendImageSwitch" checked>
+                            <span>发送截图/小票图像（多模态视觉识别）</span>
+                        </label>
+                        <div class="ai-btn-row">
+                            <button type="button" class="ai-btn" id="aiTestCloudBtn">测试连接</button>
+                        </div>
+                        <div class="ai-feedback" id="aiCloudFeedback"></div>
                     </div>
                 </div>
-                <div class="dialog-actions" style="margin-top: 16px;">
-                    <button class="dialog-btn dialog-btn-cancel" id="closeAiGuideModal">关闭</button>
+
+                <div class="ai-modal-footer">
+                    <button type="button" class="ai-btn primary" id="saveAiBookConfigBtn" style="width: 100%;">保存设置</button>
                 </div>
             </div>
         </div>

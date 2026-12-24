@@ -1,4 +1,5 @@
-import { initStore, loadTransactions, loadAllTransactions, saveTransaction, deleteTransaction, findTransaction, migrateLedgerData, getActiveBookId, isFgServiceDisabled, isAiEnabled, flushPendingWrites } from './store.js';
+import { initStore, loadTransactions, loadAllTransactions, saveTransaction, deleteTransaction, findTransaction, migrateLedgerData, getActiveBookId, isFgServiceDisabled, isAiEnabled, getAiBookConfig, flushPendingWrites } from './store.js';
+import { syncAiConfigToNative } from './ai-book.js';
 import {
     renderCategoryGrids,
     renderTransactions,
@@ -109,6 +110,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // 标记前端就绪并主动检查 SharedPreferences 中待处理的自动记账结果或通知栏快捷动作
     window.__beicaiReady = true;
+    await syncAiConfigToNative(getAiBookConfig());
     await checkPendingAutoBookResult();
     await checkPendingAction();
 

@@ -3,9 +3,9 @@ import { showAlert, showConfirm, showPrompt } from './dialog.js';
 import { getCategories, addCustomCategory, deleteCustomCategory, CATEGORY_ICONS } from './categories.js';
 import { openMonthPicker, openDatePicker } from './date-picker.js';
 import { escapeHtml, renderIconHtml } from './utils.js';
-import { loadAccounts, getExchangeRates } from './store.js';
+import { loadAccounts, getExchangeRates, getAiBookConfig } from './store.js';
 import { getDisplayAssetIcon } from './assets.js';
-import { matchAccountByPaymentMethod } from './ai-book.js';
+import { matchAccountByPaymentMethod, recognizeReceiptImage, sanitizeDisplayText, SOURCE_LABELS } from './ai-book.js';
 
 let currentIconName = "restaurant-outline";
 let currentType = "expense";
@@ -994,6 +994,46 @@ export function initModal(onSave, onDelete) {
             if (e.target === modal) closeModal();
         });
     }
+
+    // 选图/拍照 AI 识账按钮
+    const scanReceiptBtn = document.getElementById('scanReceiptBtn');
+    const receiptImageInput = document.getElementById('receiptImageInput');
+    if (scanReceiptBtn && receiptImageInput) {
+        scanReceiptBtn.addEventListener('click', () => {
+            receiptImageInput.click();
+        });
+        receiptImageInput.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            receiptImageInput.value = '';
+            if (!file) return;
+
+            scanReceiptBtn.disabled = true;
+            scanReceiptBtn.style.opacity = '0.45';
+            try {
+                const res = await recognizeReceiptImage(file, getAiBookConfig());
+                if (res && res.ok && res.data) {
+                    openModalForNew(res.data);
+                    if (res.warning) {
+                        await showAlert(res.warning, '识别提示');
+                    }
+                } else if (res && res.needCloudSetup) {
+                    const goConfig = await showConfirm(res.message + '\n\n是否现在前往配置？', '需要开启识图服务');
+                    if (goConfig) {
+                        closeModal();
+                        const aiHeader = document.getElementById('aiGuideHeader');
+                        if (aiHeader) aiHeader.click();
+                    }
+                } else {
+                    await showAlert((res && res.message) || '未能识别出有效交易信息，请重试。', '识别失败');
+                }
+            } catch (err) {
+                await showAlert('识图出错：' + (err.message || '未知错误'), '识别失败');
+            } finally {
+                scanReceiptBtn.disabled = false;
+                scanReceiptBtn.style.opacity = '1';
+            }
+        });
+    }
 }
 
 export function openModalForNew(prefill) {
@@ -1004,10 +1044,26 @@ export function openModalForNew(prefill) {
     editingId = null;
     editingTx = null;
     currentAccountId = (prefill && prefill.accountId) ? prefill.accountId : null;
+    let matchedAccountName = '';
     if (!currentAccountId && prefill && prefill.paymentMethod) {
         const matchedAccount = matchAccountByPaymentMethod(prefill.paymentMethod, loadAccounts());
         if (matchedAccount) {
             currentAccountId = matchedAccount.id;
+            matchedAccountName = matchedAccount.name || '';
+        }
+    }
+    const aiSourceBadge = document.getElementById('aiSourceBadge');
+    if (aiSourceBadge) {
+        if (prefill && prefill.source) {
+            const label = SOURCE_LABELS[prefill.source] || prefill.source;
+            const accHint = matchedAccountName
+                ? ` · 已匹配账户：${matchedAccountName}`
+                : (prefill.paymentMethod ? ` · 识别付款：${prefill.paymentMethod}` : '');
+            aiSourceBadge.textContent = `来源：${label}${accHint}`;
+            aiSourceBadge.classList.remove('hidden');
+        } else {
+            aiSourceBadge.classList.add('hidden');
+            aiSourceBadge.textContent = '';
         }
     }
     transferFromId = (prefill && prefill.fromAccountId) ? prefill.fromAccountId : null;
@@ -1030,7 +1086,7 @@ export function openModalForNew(prefill) {
     const selectedCatIcon = document.getElementById('selectedCatIcon');
     const selectedCatName = document.getElementById('selectedCatName');
 
-    if(noteInput) noteInput.value = prefill ? (prefill.note || "") : "";
+    if (noteInput) noteInput.value = prefill ? sanitizeDisplayText(prefill.note || "") : "";
     if (keySubmitAnother) keySubmitAnother.style.display = 'block';
     if (keyDeleteTxButton) keyDeleteTxButton.style.display = 'none';
 
@@ -1105,16 +1161,26 @@ export function openModalForNew(prefill) {
         }
     }
 
+    // 解析并严格校验预填金额，防止标点或非数字写入键盘
+    let prefillAmountStr = '';
+    if (prefill && prefill.amount !== undefined && prefill.amount !== null && prefill.amount !== '') {
+        const cleanedAmt = String(prefill.amount).replace(/[¥￥,\s+-]/g, '');
+        const parsedAmt = parseFloat(cleanedAmt);
+        if (Number.isFinite(parsedAmt) && parsedAmt > 0 && parsedAmt <= 9999999) {
+            prefillAmountStr = parsedAmt.toFixed(2);
+        }
+    }
+
     // 如果有预填充数据，直接跳到金额输入步骤（转账模式已在上面打开）
     if (currentType === 'transfer') {
-        if (prefill && prefill.amount) {
-            keypadController.setAmount(prefill.amount.toString());
+        if (prefillAmountStr) {
+            keypadController.setAmount(prefillAmountStr);
         }
         if (typeToggle) typeToggle.style.visibility = 'visible';
         updateTransferRateHint();
-    } else if (prefill && (prefill.amount || prefill.category)) {
-        if (prefill.amount) {
-            keypadController.setAmount(prefill.amount.toString());
+    } else if (prefill && (prefillAmountStr || prefill.category)) {
+        if (prefillAmountStr) {
+            keypadController.setAmount(prefillAmountStr);
         }
         if (selectedCatIcon) selectedCatIcon.setAttribute('name', currentIconName);
         if (selectedCatName) selectedCatName.textContent = currentCategory;
@@ -1159,6 +1225,11 @@ export function openModalForEdit(tx) {
     const selectedCatIcon = document.getElementById('selectedCatIcon');
     const selectedCatName = document.getElementById('selectedCatName');
     const modal = document.getElementById('addModal');
+    const aiSourceBadge = document.getElementById('aiSourceBadge');
+    if (aiSourceBadge) {
+        aiSourceBadge.classList.add('hidden');
+        aiSourceBadge.textContent = '';
+    }
 
     if (noteInput) noteInput.value = tx.note || "";
 

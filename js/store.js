@@ -15,6 +15,7 @@ const LEDGERS_KEY = 'beicai_ledgers';
 const ACTIVE_BOOK_KEY = 'beicai_active_book';
 const USER_PROFILE_KEY = 'beicai_user_profile';
 const AI_ENABLED_KEY = 'beicai_ai_enabled';
+const AI_BOOK_CONFIG_KEY = 'beicai_ai_book_config';
 const FG_SERVICE_KEY = 'beicai_fg_service_disabled';
 const INSTALL_DATE_KEY = 'beicai_install_date';
 const CUSTOM_CATEGORIES_KEY = 'beicai_custom_categories';
@@ -186,6 +187,7 @@ function loadFromLocalStorage() {
         [EXCHANGE_RATES_KEY]: safeParseLocal(EXCHANGE_RATES_KEY) || { ...DEFAULT_EXCHANGE_RATES },
         [USER_PROFILE_KEY]: safeParseLocal(USER_PROFILE_KEY) || { ...DEFAULT_PROFILE },
         [AI_ENABLED_KEY]: localStorage.getItem(AI_ENABLED_KEY) === 'true',
+        [AI_BOOK_CONFIG_KEY]: safeParseLocal(AI_BOOK_CONFIG_KEY) || null,
         [FG_SERVICE_KEY]: localStorage.getItem(FG_SERVICE_KEY) === 'true',
         [INSTALL_DATE_KEY]: localStorage.getItem(INSTALL_DATE_KEY) || '',
         [CUSTOM_CATEGORIES_KEY]: safeParseLocal(CUSTOM_CATEGORIES_KEY) || { expense: [], income: [] },
@@ -204,7 +206,7 @@ async function loadFromIndexedDB() {
 
     // 加载 KV 数据
     const kvKeys = [ACTIVE_BOOK_KEY, EXCHANGE_RATES_KEY, USER_PROFILE_KEY,
-                    AI_ENABLED_KEY, FG_SERVICE_KEY, INSTALL_DATE_KEY, CUSTOM_CATEGORIES_KEY];
+                    AI_ENABLED_KEY, AI_BOOK_CONFIG_KEY, FG_SERVICE_KEY, INSTALL_DATE_KEY, CUSTOM_CATEGORIES_KEY];
     const kvValues = await Promise.all(kvKeys.map(k => dbGet(k)));
 
     settingsCache = {};
@@ -236,6 +238,7 @@ async function migrateFromLocalStorage() {
     const customCats = safeParseLocal(CUSTOM_CATEGORIES_KEY) || { expense: [], income: [] };
     const activeBook = localStorage.getItem(ACTIVE_BOOK_KEY) || 'book_default';
     const aiEnabled = localStorage.getItem(AI_ENABLED_KEY) === 'true';
+    const aiBookConfig = safeParseLocal(AI_BOOK_CONFIG_KEY);
     const fgDisabled = localStorage.getItem(FG_SERVICE_KEY) === 'true';
     const installDate = localStorage.getItem(INSTALL_DATE_KEY) || '';
 
@@ -252,6 +255,7 @@ async function migrateFromLocalStorage() {
             dbPutKV(CUSTOM_CATEGORIES_KEY, customCats),
             dbPutKV(ACTIVE_BOOK_KEY, activeBook),
             dbPutKV(AI_ENABLED_KEY, aiEnabled),
+            aiBookConfig ? dbPutKV(AI_BOOK_CONFIG_KEY, aiBookConfig) : Promise.resolve(),
             dbPutKV(FG_SERVICE_KEY, fgDisabled),
             dbPutKV(INSTALL_DATE_KEY, installDate),
         ]);
@@ -1263,4 +1267,69 @@ export async function importAllData(data, mode) {
 
     await Promise.allSettled(writes);
     return { addedTransactions, skippedDuplicates };
+    // 导入/导出时绝对不写入或读取 AI_BOOK_CONFIG_KEY（API Key 仅保留本地）
+}
+
+// ==================== AI 自动记账三路线配置 ====================
+
+const DEFAULT_AI_BOOK_CONFIG = {
+    engineMode: 'hybrid', // 'hybrid' | 'rule' | 'local_gemma' | 'cloud'
+    confidenceThreshold: 0.75,
+    local: {
+        enabled: false,
+        backend: 'gpu',
+        visionEnabled: false,
+        modelUrl: ''
+    },
+    cloud: {
+        enabled: false, // 严格默认关闭
+        provider: 'gemini', // 'gemini' | 'openai'
+        baseUrl: 'https://generativelanguage.googleapis.com',
+        apiKey: '',
+        model: 'gemini-2.5-flash',
+        sendImage: true
+    }
+};
+
+/**
+ * 读取三路线 AI 自动记账配置（API Key 仅保存在本地，绝不进入导出备份）
+ */
+export function getAiBookConfig() {
+    const saved = settingsCache[AI_BOOK_CONFIG_KEY] || {};
+    return {
+        engineMode: saved.engineMode || DEFAULT_AI_BOOK_CONFIG.engineMode,
+        confidenceThreshold: typeof saved.confidenceThreshold === 'number'
+            ? saved.confidenceThreshold
+            : DEFAULT_AI_BOOK_CONFIG.confidenceThreshold,
+        local: {
+            ...DEFAULT_AI_BOOK_CONFIG.local,
+            ...(saved.local || {})
+        },
+        cloud: {
+            ...DEFAULT_AI_BOOK_CONFIG.cloud,
+            ...(saved.cloud || {})
+        }
+    };
+}
+
+/**
+ * 保存三路线 AI 自动记账配置
+ */
+export function saveAiBookConfig(config) {
+    const merged = {
+        engineMode: config?.engineMode || DEFAULT_AI_BOOK_CONFIG.engineMode,
+        confidenceThreshold: typeof config?.confidenceThreshold === 'number'
+            ? config.confidenceThreshold
+            : DEFAULT_AI_BOOK_CONFIG.confidenceThreshold,
+        local: {
+            ...DEFAULT_AI_BOOK_CONFIG.local,
+            ...(config?.local || {})
+        },
+        cloud: {
+            ...DEFAULT_AI_BOOK_CONFIG.cloud,
+            ...(config?.cloud || {})
+        }
+    };
+    settingsCache[AI_BOOK_CONFIG_KEY] = merged;
+    return persistKV(AI_BOOK_CONFIG_KEY, merged);
 }
