@@ -1,30 +1,42 @@
 package com.beicai.app;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.Base64;
 import android.util.Log;
+
+import androidx.activity.result.ActivityResult;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONObject;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 自动记账插件 - Capacitor桥接层
- * 串联：截图 → OCR → 规则解析 → 返回记账数据
+ * 自动记账插件 - Capacitor 桥接层
+ * 统一提供：三路线自动记账、端侧 Gemma 模型管理、云端多模态测试、选图 AI 识账
  */
 @CapacitorPlugin(name = "AutoBook")
 public class AutoBookPlugin extends Plugin {
 
     private static final String TAG = "AutoBookPlugin";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService modelExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean downloadCancelFlag = new AtomicBoolean(false);
     private OcrService ocrService;
 
     @Override
@@ -36,20 +48,20 @@ public class AutoBookPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         super.handleOnDestroy();
+        downloadCancelFlag.set(true);
         if (ocrService != null) {
             ocrService.close();
             ocrService = null;
         }
         executor.shutdown();
+        modelExecutor.shutdown();
     }
 
     /**
-     * 主方法：自动记账
-     * 检查权限 → 截图 → OCR → 解析 → 返回结果
+     * 主方法：执行当前屏幕三路线自动记账
      */
     @PluginMethod()
     public void autoBook(PluginCall call) {
-        // 1. 检查 API 版本
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             JSObject ret = new JSObject();
             ret.put("success", false);
@@ -59,7 +71,6 @@ public class AutoBookPlugin extends Plugin {
             return;
         }
 
-        // 2. 检查无障碍权限
         if (!AutoBookAccessibilityService.isRunning()) {
             JSObject ret = new JSObject();
             ret.put("success", false);
@@ -69,90 +80,27 @@ public class AutoBookPlugin extends Plugin {
             return;
         }
 
-        // 3. 异步执行截图+OCR+解析
         call.setKeepAlive(true);
         executor.execute(() -> {
             try {
-                // 实时截取屏幕（已由无障碍服务转为 ARGB_8888 软件位图）
-                Bitmap screenshot = AutoBookAccessibilityService.takeScreenshotSync(10);
-                if (screenshot != null) {
-                    int statusBarHeight = screenshot.getHeight() / 20;
-                    if (statusBarHeight > 0 && statusBarHeight < screenshot.getHeight()) {
-                        Bitmap cropped = Bitmap.createBitmap(
-                            screenshot, 0, statusBarHeight,
-                            screenshot.getWidth(), screenshot.getHeight() - statusBarHeight
-                        );
-                        screenshot.recycle();
-                        screenshot = cropped;
-                    }
-                }
-
-                if (screenshot == null) {
+                AutoBookPipeline.PipelineOutcome outcome = AutoBookPipeline.executeFromScreen(getContext(), ocrService);
+                if (outcome == null || outcome.result == null) {
                     JSObject ret = new JSObject();
                     ret.put("success", false);
-                    ret.put("error", "screenshot_failed");
-                    ret.put("message", "截图失败。请先打开支付页面，再从通知栏点击「自动记」。");
+                    ret.put("error", "recognition_failed");
+                    ret.put("message", "识别失败。请先打开支付页面，再从通知栏点击「自动记」。");
                     call.resolve(ret);
                     return;
                 }
 
-                if (ocrService == null) {
-                    screenshot.recycle();
-                    JSObject ret = new JSObject();
-                    ret.put("success", false);
-                    ret.put("error", "ocr_unavailable");
-                    ret.put("message", "OCR 服务不可用，请重试");
-                    call.resolve(ret);
-                    return;
+                JSObject data = buildJsData(outcome);
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("data", data);
+                if (outcome.warning != null) {
+                    ret.put("warning", outcome.warning);
                 }
-
-                // OCR识别
-                final Bitmap finalScreenshot = screenshot;
-                ocrService.recognize(finalScreenshot, new OcrService.OcrCallback() {
-                    @Override
-                    public void onSuccess(String text) {
-                        try {
-                            // 规则解析
-                            TransactionParser.ParseResult parsed = TransactionParser.parse(text);
-
-                            // 构建返回数据
-                            JSObject data = new JSObject();
-                            data.put("amount", parsed.amount != null ? parsed.amount : "");
-                            data.put("type", parsed.type);
-                            data.put("category", parsed.category);
-                            data.put("icon", parsed.icon);
-                            data.put("merchant", parsed.merchant != null ? parsed.merchant : "");
-                            data.put("note", parsed.note != null ? parsed.note : "");
-                            data.put("date", parsed.date);
-                            data.put("confidence", parsed.confidence);
-                            data.put("rawText", text.length() > 500 ? text.substring(0, 500) : text);
-
-                            JSObject ret = new JSObject();
-                            ret.put("success", true);
-                            ret.put("data", data);
-                            call.resolve(ret);
-                        } catch (Exception e) {
-                            Log.e(TAG, "解析失败", e);
-                            JSObject ret = new JSObject();
-                            ret.put("success", false);
-                            ret.put("error", "parse_failed");
-                            ret.put("message", "解析失败: " + e.getMessage());
-                            call.resolve(ret);
-                        } finally {
-                            finalScreenshot.recycle();
-                        }
-                    }
-
-                    @Override
-                    public void onError(String error) {
-                        finalScreenshot.recycle();
-                        JSObject ret = new JSObject();
-                        ret.put("success", false);
-                        ret.put("error", "ocr_failed");
-                        ret.put("message", error);
-                        call.resolve(ret);
-                    }
-                });
+                call.resolve(ret);
             } catch (Exception e) {
                 Log.e(TAG, "自动记账失败", e);
                 JSObject ret = new JSObject();
@@ -165,8 +113,274 @@ public class AutoBookPlugin extends Plugin {
     }
 
     /**
-     * 检查无障碍服务是否已开启
+     * 从用户选取的图片 Base64 执行完整三路线识别
      */
+    @PluginMethod()
+    public void recognizeImage(PluginCall call) {
+        String base64 = call.getString("imageBase64", "");
+        if (base64 == null || base64.trim().isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("success", false);
+            ret.put("message", "图片数据为空");
+            call.resolve(ret);
+            return;
+        }
+        call.setKeepAlive(true);
+        executor.execute(() -> {
+            Bitmap bitmap = null;
+            try {
+                String pure = base64.contains(",") ? base64.substring(base64.indexOf(',') + 1) : base64;
+                byte[] bytes = Base64.decode(pure, Base64.DEFAULT);
+                bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bitmap == null) {
+                    JSObject ret = new JSObject();
+                    ret.put("success", false);
+                    ret.put("message", "无法解码图片");
+                    call.resolve(ret);
+                    return;
+                }
+                AutoBookPipeline.PipelineOutcome outcome = AutoBookPipeline.executeFromBitmap(getContext(), bitmap, ocrService);
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("data", buildJsData(outcome));
+                if (outcome.warning != null) {
+                    ret.put("warning", outcome.warning);
+                }
+                call.resolve(ret);
+            } catch (Exception e) {
+                Log.e(TAG, "图片识别失败", e);
+                JSObject ret = new JSObject();
+                ret.put("success", false);
+                ret.put("message", "图片识别失败: " + e.getMessage());
+                call.resolve(ret);
+            } finally {
+                if (bitmap != null && !bitmap.isRecycled()) {
+                    bitmap.recycle();
+                }
+            }
+        });
+    }
+
+    private JSObject buildJsData(AutoBookPipeline.PipelineOutcome outcome) {
+        TransactionParser.ParseResult parsed = outcome.result;
+        JSObject data = new JSObject();
+        data.put("amount", parsed.amount != null ? parsed.amount : "");
+        data.put("type", parsed.type != null ? parsed.type : "expense");
+        data.put("category", parsed.category != null ? parsed.category : "其他");
+        data.put("icon", parsed.icon != null ? parsed.icon : "ellipsis-horizontal-outline");
+        data.put("merchant", parsed.merchant != null ? parsed.merchant : "");
+        data.put("paymentMethod", parsed.paymentMethod != null ? parsed.paymentMethod : "");
+        data.put("note", parsed.note != null ? parsed.note : "");
+        data.put("date", parsed.date != null ? parsed.date : "");
+        data.put("confidence", parsed.confidence);
+        data.put("source", parsed.source != null ? parsed.source : "ocr");
+        String raw = outcome.rawText != null ? outcome.rawText : "";
+        data.put("rawText", raw.length() > 500 ? raw.substring(0, 500) : raw);
+        return data;
+    }
+
+    // ==================== 配置同步 ====================
+
+    @PluginMethod()
+    public void getAiConfig(PluginCall call) {
+        try {
+            AiBookConfig cfg = AiBookConfig.fromPrefs(getContext());
+            JSObject ret = new JSObject(cfg.toJson().toString());
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("读取 AI 配置失败: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod()
+    public void saveAiConfig(PluginCall call) {
+        try {
+            JSObject configObj = call.getObject("config");
+            if (configObj == null) {
+                configObj = call.getData();
+            }
+            AiBookConfig cfg = AiBookConfig.fromJson(new JSONObject(configObj.toString()));
+            cfg.saveToPrefs(getContext());
+            JSObject ret = new JSObject();
+            ret.put("success", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("保存 AI 配置失败: " + e.getMessage(), e);
+        }
+    }
+
+    // ==================== 路线 2：端侧 Gemma 模型管理 ====================
+
+    @PluginMethod()
+    public void getLocalModelStatus(PluginCall call) {
+        LocalLlmService.ModelStatus status = LocalLlmService.getModelStatus(getContext());
+        call.resolve(modelStatusToJs(status));
+    }
+
+    @PluginMethod()
+    public void importLocalModel(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        call.setKeepAlive(true);
+        startActivityForResult(call, intent, "handleModelPickResult");
+    }
+
+    @ActivityCallback
+    private void handleModelPickResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            JSObject ret = new JSObject();
+            ret.put("success", false);
+            ret.put("cancelled", true);
+            call.resolve(ret);
+            return;
+        }
+        Uri uri = result.getData().getData();
+        modelExecutor.execute(() -> {
+            try {
+                LocalLlmService.ModelStatus status = LocalLlmService.importModelFromUri(
+                    getContext(),
+                    uri,
+                    (copied, total, pct) -> {
+                        JSObject evt = new JSObject();
+                        evt.put("phase", "import");
+                        evt.put("loaded", copied);
+                        evt.put("total", total);
+                        evt.put("percent", pct);
+                        notifyListeners("modelDownloadProgress", evt);
+                    }
+                );
+                JSObject ret = modelStatusToJs(status);
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("success", false);
+                ret.put("message", "导入失败: " + e.getMessage());
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod()
+    public void downloadLocalModel(PluginCall call) {
+        String url = call.getString("url", "");
+        String fileName = call.getString("fileName", "");
+        downloadCancelFlag.set(false);
+        call.setKeepAlive(true);
+        modelExecutor.execute(() -> {
+            try {
+                LocalLlmService.ModelStatus status = LocalLlmService.downloadModel(
+                    getContext(),
+                    url,
+                    fileName,
+                    (downloaded, total, pct) -> {
+                        JSObject evt = new JSObject();
+                        evt.put("phase", "download");
+                        evt.put("loaded", downloaded);
+                        evt.put("total", total);
+                        evt.put("percent", pct);
+                        notifyListeners("modelDownloadProgress", evt);
+                    },
+                    downloadCancelFlag
+                );
+                JSObject ret = modelStatusToJs(status);
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("success", false);
+                ret.put("message", e.getMessage() != null ? e.getMessage() : "下载失败");
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod()
+    public void cancelModelDownload(PluginCall call) {
+        downloadCancelFlag.set(true);
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod()
+    public void deleteLocalModel(PluginCall call) {
+        boolean ok = LocalLlmService.deleteModel(getContext());
+        JSObject ret = modelStatusToJs(LocalLlmService.getModelStatus(getContext()));
+        ret.put("success", ok);
+        call.resolve(ret);
+    }
+
+    @PluginMethod()
+    public void testLocalModel(PluginCall call) {
+        call.setKeepAlive(true);
+        modelExecutor.execute(() -> {
+            long start = System.currentTimeMillis();
+            try {
+                AiBookConfig cfg = AiBookConfig.fromPrefs(getContext());
+                String sample = "支付成功 瑞幸咖啡(国贸店) 实付¥19.90 优惠立减¥5.00 付款方式：花呗 2026-12-24";
+                String out = LocalLlmService.parseTransaction(getContext(), sample, null, cfg);
+                long latency = System.currentTimeMillis() - start;
+                TransactionParser.ParseResult parsed = TransactionParser.mergeAiJson(
+                    TransactionParser.parse(sample), out, "local_gemma"
+                );
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("latencyMs", latency);
+                ret.put("rawOutput", out);
+                ret.put("parsed", new JSObject(AutoBookPipeline.toJsonObject(parsed).toString()));
+                call.resolve(ret);
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("success", false);
+                ret.put("message", "本地模型测试失败: " + e.getMessage());
+                call.resolve(ret);
+            }
+        });
+    }
+
+    // ==================== 路线 3：云端连接测试 ====================
+
+    @PluginMethod()
+    public void testCloudConnection(PluginCall call) {
+        call.setKeepAlive(true);
+        executor.execute(() -> {
+            try {
+                JSObject configObj = call.getObject("config");
+                AiBookConfig cfg = configObj != null
+                    ? AiBookConfig.fromJson(new JSONObject(configObj.toString()))
+                    : AiBookConfig.fromPrefs(getContext());
+                CloudLlmService.TestResult tr = CloudLlmService.testConnection(cfg);
+                JSObject ret = new JSObject();
+                ret.put("ok", tr.ok);
+                ret.put("latencyMs", tr.latencyMs);
+                ret.put("message", tr.message);
+                call.resolve(ret);
+            } catch (Exception e) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("latencyMs", 0);
+                ret.put("message", "测试异常: " + e.getMessage());
+                call.resolve(ret);
+            }
+        });
+    }
+
+    private JSObject modelStatusToJs(LocalLlmService.ModelStatus status) {
+        JSObject ret = new JSObject();
+        ret.put("installed", status.installed);
+        ret.put("fileName", status.fileName);
+        ret.put("filePath", status.filePath);
+        ret.put("sizeBytes", status.sizeBytes);
+        ret.put("supportsVisionHint", status.supportsVisionHint);
+        return ret;
+    }
+
+    // ==================== 权限与冷启动结果 ====================
+
     @PluginMethod()
     public void checkAccessibility(PluginCall call) {
         JSObject ret = new JSObject();
@@ -174,9 +388,6 @@ public class AutoBookPlugin extends Plugin {
         call.resolve(ret);
     }
 
-    /**
-     * 跳转到无障碍设置页
-     */
     @PluginMethod()
     public void openAccessibilitySettings(PluginCall call) {
         try {
@@ -191,14 +402,11 @@ public class AutoBookPlugin extends Plugin {
         }
     }
 
-    /**
-     * 跳转到应用详情设置页（用于开启自启动权限）
-     */
     @PluginMethod()
     public void openAppSettings(PluginCall call) {
         try {
             Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-            intent.setData(android.net.Uri.parse("package:" + getContext().getPackageName()));
+            intent.setData(Uri.parse("package:" + getContext().getPackageName()));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(intent);
             JSObject ret = new JSObject();
@@ -209,9 +417,6 @@ public class AutoBookPlugin extends Plugin {
         }
     }
 
-    /**
-     * 读取并清除待处理的 action（由 JS 启动后主动调用）
-     */
     @PluginMethod()
     public void getPendingAction(PluginCall call) {
         SharedPreferences prefs = getContext().getSharedPreferences(
@@ -226,9 +431,6 @@ public class AutoBookPlugin extends Plugin {
         call.resolve(ret);
     }
 
-    /**
-     * 读取并清除待处理的自动记账结果（由 JS 启动后主动调用，防止冷启动事件丢失）
-     */
     @PluginMethod()
     public void getPendingAutoBookResult(PluginCall call) {
         SharedPreferences prefs = getContext().getSharedPreferences(
@@ -238,7 +440,6 @@ public class AutoBookPlugin extends Plugin {
         String action = prefs.getString(MainActivity.KEY_ACTION, null);
 
         if ("auto-book-result".equals(action) && resultJson != null) {
-            // 清除 pending 数据
             prefs.edit()
                 .remove(MainActivity.KEY_ACTION)
                 .remove("auto_book_result")

@@ -59,11 +59,15 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    testImplementation 'org.json:json:20240303'
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
     // Google ML Kit 中文文字识别（本地离线，捆绑模型）
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+    // MediaPipe Tasks GenAI（端侧离线 Gemma 推理，模型文件按需导入/下载，不打入 APK）
+    implementation 'com.google.mediapipe:tasks-genai:0.10.35'
+    implementation 'com.google.mediapipe:tasks-core:0.10.35'
 }
 
 apply from: 'capacitor.build.gradle'
