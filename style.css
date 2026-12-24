@@ -1914,32 +1914,42 @@ body {
 
 /* ==================== 资产预设选择 ==================== */
 .preset-scroll {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
     gap: 8px;
-    overflow-x: auto;
-    padding-bottom: 8px;
+    max-height: 176px;
+    overflow-y: auto;
+    padding: 2px;
     -webkit-overflow-scrolling: touch;
 }
 
 .preset-scroll::-webkit-scrollbar {
-    display: none;
+    width: 3px;
 }
 
 .preset-btn {
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: 4px;
-    padding: 10px 12px;
+    padding: 8px 4px;
     border: 1.5px solid #e0e0e0;
     border-radius: 10px;
     background: #fff;
     cursor: pointer;
-    white-space: nowrap;
-    font-size: 12px;
+    font-size: 11px;
     color: #333;
     transition: all 0.15s;
-    flex-shrink: 0;
+    min-width: 0;
+}
+
+.preset-btn span {
+    width: 100%;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .preset-btn ion-icon {

@@ -4,7 +4,7 @@ import { openMonthPicker } from './date-picker.js';
 import { escapeHtml, renderIconHtml } from './utils.js';
 
 /**
- * 资产类型预设配置（黑白配色，优先使用真实银行与支付品牌 SVG 图标）
+ * 资产类型预设配置（黑白配色，优先使用真实银行、消费信贷与支付品牌 SVG 图标）
  */
 export const ASSET_PRESETS = {
     bank: [
@@ -20,38 +20,162 @@ export const ASSET_PRESETS = {
         { name: '光大银行', icon: 'picture/icons/ceb.svg' },
         { name: '平安银行', icon: 'picture/icons/pab.svg' },
         { name: '邮政储蓄', icon: 'picture/icons/psbc.svg' },
+        { name: '中信银行', icon: 'picture/icons/citic.svg' },
+        { name: '广发银行', icon: 'picture/icons/cgb.svg' },
+        { name: '华夏银行', icon: 'picture/icons/hxb.svg' },
+        { name: '北京银行', icon: 'picture/icons/bob.svg' },
+        { name: '上海银行', icon: 'picture/icons/bos.svg' },
+        { name: '浙商银行', icon: 'picture/icons/czb.svg' },
+        { name: '宁波银行', icon: 'picture/icons/nbcb.svg' },
+        { name: '南京银行', icon: 'picture/icons/njcb.svg' },
+        { name: '江苏银行', icon: 'picture/icons/jsbank.svg' },
+        { name: '杭州银行', icon: 'picture/icons/hzcb.svg' },
+        { name: '网商银行', icon: 'picture/icons/mybank.svg' },
+    ],
+    credit: [
+        // 消费信贷平台
+        { name: '花呗', icon: 'picture/icons/huabei.svg' },
+        { name: '借呗', icon: 'picture/icons/jiebei.svg' },
+        { name: '京东白条', icon: 'picture/icons/jdbaitiao.svg' },
+        { name: '京东金条', icon: 'picture/icons/jdbaitiao.svg' },
+        { name: '美团月付', icon: 'picture/icons/meituan.svg' },
+        { name: '抖音月付', icon: 'picture/icons/douyin.svg' },
+        { name: '微信分付', icon: 'picture/icons/wechat.svg' },
+        // 通用与国际卡组织
+        { name: '信用卡', icon: 'card-outline' },
+        { name: 'VISA信用卡', icon: 'picture/icons/visa.svg' },
+        { name: '万事达卡', icon: 'picture/icons/mastercard.svg' },
+        // 各银行信用卡
+        { name: '招商银行信用卡', icon: 'picture/icons/cmb.svg' },
+        { name: '工商银行信用卡', icon: 'picture/icons/icbc.svg' },
+        { name: '建设银行信用卡', icon: 'picture/icons/ccb.svg' },
+        { name: '农业银行信用卡', icon: 'picture/icons/abc.svg' },
+        { name: '中国银行信用卡', icon: 'picture/icons/boc.svg' },
+        { name: '交通银行信用卡', icon: 'picture/icons/bocom.svg' },
+        { name: '浦发银行信用卡', icon: 'picture/icons/spdb.svg' },
+        { name: '民生银行信用卡', icon: 'picture/icons/cmbc.svg' },
+        { name: '兴业银行信用卡', icon: 'picture/icons/cib.svg' },
+        { name: '光大银行信用卡', icon: 'picture/icons/ceb.svg' },
+        { name: '平安银行信用卡', icon: 'picture/icons/pab.svg' },
+        { name: '邮政储蓄信用卡', icon: 'picture/icons/psbc.svg' },
+        { name: '中信银行信用卡', icon: 'picture/icons/citic.svg' },
+        { name: '广发银行信用卡', icon: 'picture/icons/cgb.svg' },
+        { name: '华夏银行信用卡', icon: 'picture/icons/hxb.svg' },
     ],
     virtual: [
         { name: '支付宝', icon: 'picture/icons/alipay.svg' },
         { name: '微信支付', icon: 'picture/icons/wechat.svg' },
         { name: '京东支付', icon: 'picture/icons/jdpay.svg' },
         { name: '云闪付', icon: 'picture/icons/unionpay.svg' },
-    ],
-    credit: [
-        { name: '花呗', icon: 'flower-outline' },
-        { name: '借呗', icon: 'hand-left-outline' },
-        { name: '信用卡', icon: 'card-outline' },
-        { name: '白条', icon: 'document-text-outline' },
+        { name: '美团钱包', icon: 'picture/icons/meituan.svg' },
+        { name: '抖音零钱', icon: 'picture/icons/douyin.svg' },
+        { name: 'QQ钱包', icon: 'picture/icons/qqpay.svg' },
+        { name: '数字人民币', icon: 'picture/icons/ecny.svg' },
+        { name: 'Apple Pay', icon: 'picture/icons/applepay.svg' },
     ],
     investment: [
-        { name: '余额宝', icon: 'trending-up-outline' },
+        { name: '余额宝', icon: 'picture/icons/yuebao.svg' },
+        { name: '微信零钱通', icon: 'picture/icons/wechat.svg' },
         { name: '基金', icon: 'bar-chart-outline' },
         { name: '股票', icon: 'pulse-outline' },
         { name: '定期理财', icon: 'lock-closed-outline' },
+        { name: '黄金积存', icon: 'diamond-outline' },
+        { name: '国债逆回购', icon: 'shield-checkmark-outline' },
     ],
     foreign_exchange: [
         { name: '港美股', icon: 'globe-outline' },
         { name: '加密货币', icon: 'picture/icons/bitcoin.svg' },
+        { name: 'PayPal', icon: 'picture/icons/paypal.svg' },
+        { name: 'Wise', icon: 'picture/icons/wise.svg' },
         { name: '外汇', icon: 'swap-horizontal-outline' },
     ],
     cash: [
         { name: '现金', icon: 'wallet-outline' },
         { name: '零钱', icon: 'cash-outline' },
+        { name: '微信零钱', icon: 'picture/icons/wechat.svg' },
+        { name: '支付宝余额', icon: 'picture/icons/alipay.svg' },
+        { name: '公交/校园卡', icon: 'bus-outline' },
     ],
 };
 
 /**
- * 获取账户用于展示的图标：若老数据仍存 Ionicons 但名称匹配真实品牌预设，自动升级显示黑白 SVG
+ * 品牌关键词 → 真实黑白 SVG 映射（按优先级排列，更具体的品牌词放前面）
+ */
+const BRAND_ICON_KEYWORDS = [
+    ['花呗', 'picture/icons/huabei.svg'],
+    ['借呗', 'picture/icons/jiebei.svg'],
+    ['余额宝', 'picture/icons/yuebao.svg'],
+    ['白条', 'picture/icons/jdbaitiao.svg'],
+    ['金条', 'picture/icons/jdbaitiao.svg'],
+    ['美团', 'picture/icons/meituan.svg'],
+    ['抖音', 'picture/icons/douyin.svg'],
+    ['分付', 'picture/icons/wechat.svg'],
+    ['零钱通', 'picture/icons/wechat.svg'],
+    ['微信', 'picture/icons/wechat.svg'],
+    ['支付宝', 'picture/icons/alipay.svg'],
+    ['京东', 'picture/icons/jdpay.svg'],
+    ['云闪付', 'picture/icons/unionpay.svg'],
+    ['银联', 'picture/icons/unionpay.svg'],
+    ['数字人民币', 'picture/icons/ecny.svg'],
+    ['e-cny', 'picture/icons/ecny.svg'],
+    ['qq钱包', 'picture/icons/qqpay.svg'],
+    ['apple pay', 'picture/icons/applepay.svg'],
+    ['paypal', 'picture/icons/paypal.svg'],
+    ['wise', 'picture/icons/wise.svg'],
+    ['visa', 'picture/icons/visa.svg'],
+    ['mastercard', 'picture/icons/mastercard.svg'],
+    ['万事达', 'picture/icons/mastercard.svg'],
+    ['比特币', 'picture/icons/bitcoin.svg'],
+    ['btc', 'picture/icons/bitcoin.svg'],
+    ['加密', 'picture/icons/bitcoin.svg'],
+    ['招商', 'picture/icons/cmb.svg'],
+    ['招行', 'picture/icons/cmb.svg'],
+    ['工商', 'picture/icons/icbc.svg'],
+    ['工行', 'picture/icons/icbc.svg'],
+    ['建设', 'picture/icons/ccb.svg'],
+    ['建行', 'picture/icons/ccb.svg'],
+    ['农业', 'picture/icons/abc.svg'],
+    ['农行', 'picture/icons/abc.svg'],
+    ['中国银行', 'picture/icons/boc.svg'],
+    ['中行', 'picture/icons/boc.svg'],
+    ['交通', 'picture/icons/bocom.svg'],
+    ['交行', 'picture/icons/bocom.svg'],
+    ['浦发', 'picture/icons/spdb.svg'],
+    ['民生', 'picture/icons/cmbc.svg'],
+    ['兴业', 'picture/icons/cib.svg'],
+    ['光大', 'picture/icons/ceb.svg'],
+    ['平安', 'picture/icons/pab.svg'],
+    ['邮政', 'picture/icons/psbc.svg'],
+    ['邮储', 'picture/icons/psbc.svg'],
+    ['中信', 'picture/icons/citic.svg'],
+    ['广发', 'picture/icons/cgb.svg'],
+    ['华夏', 'picture/icons/hxb.svg'],
+    ['北京银行', 'picture/icons/bob.svg'],
+    ['上海银行', 'picture/icons/bos.svg'],
+    ['浙商', 'picture/icons/czb.svg'],
+    ['宁波银行', 'picture/icons/nbcb.svg'],
+    ['南京银行', 'picture/icons/njcb.svg'],
+    ['江苏银行', 'picture/icons/jsbank.svg'],
+    ['杭州银行', 'picture/icons/hzcb.svg'],
+    ['网商', 'picture/icons/mybank.svg'],
+];
+
+/**
+ * 根据账户名称匹配真实黑白品牌图标路径
+ * @param {string} name
+ * @returns {string|null}
+ */
+export function matchBrandIconByName(name) {
+    if (!name) return null;
+    const lower = String(name).trim().toLowerCase();
+    for (const [keyword, iconPath] of BRAND_ICON_KEYWORDS) {
+        if (lower.includes(keyword)) return iconPath;
+    }
+    return null;
+}
+
+/**
+ * 获取账户用于展示的图标：若老数据仍存 Ionicons 但名称匹配真实品牌预设/关键词，自动升级显示黑白 SVG
  * @param {Object} acc
  * @returns {string}
  */
@@ -62,8 +186,10 @@ export function getDisplayAssetIcon(acc) {
         return current;
     }
     const allPresets = Object.values(ASSET_PRESETS).flat();
-    const matched = allPresets.find(p => p.name === acc.name && p.icon.startsWith('picture/'));
-    if (matched) return matched.icon;
+    const matchedPreset = allPresets.find(p => p.name === acc.name && p.icon.startsWith('picture/'));
+    if (matchedPreset) return matchedPreset.icon;
+    const matchedBrand = matchBrandIconByName(acc.name);
+    if (matchedBrand) return matchedBrand;
     return current || ASSET_TYPE_ICONS[acc.type] || 'card-outline';
 }
 
@@ -473,11 +599,14 @@ async function handleSaveAsset() {
         icon = selectedPreset.icon;
         color = selectedPreset.color;
     } else {
-        // 尝试匹配已有预设
+        // 尝试精确匹配预设，其次按品牌关键词自动匹配真实黑白 SVG 图标
         const presets = ASSET_PRESETS[type] || [];
         const matched = presets.find(p => p.name === name);
         if (matched) {
             icon = matched.icon;
+        } else {
+            const brandIcon = matchBrandIconByName(name);
+            if (brandIcon) icon = brandIcon;
         }
     }
 
@@ -568,9 +697,15 @@ function openAssetDetails(assetId, preserveMonth = false) {
 
     cardContainer.innerHTML = `
         <div class="asset-card-large">
-            <div class="acc-name">${escapeHtml(asset.name)} <span class="acc-type-tag">${types[asset.type] || '账户'}</span></div>
+            <div class="acc-name" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:#f5f5f5;flex-shrink:0;">
+                    ${renderIconHtml(getDisplayAssetIcon(asset), ASSET_TYPE_ICONS[asset.type] || 'card-outline')}
+                </span>
+                <span>${escapeHtml(asset.name)}</span>
+                <span class="acc-type-tag" style="margin-left:0;">${types[asset.type] || '账户'}</span>
+            </div>
             <div class="acc-balance">${(asset.balance || 0).toFixed(2)}${asset.currency && asset.currency !== 'CNY' ? ' <span style="font-size: 16px; font-weight: normal; color: #666;">' + asset.currency + '</span>' : ''}</div>
-            <div class="acc-label">余额</div>
+            <div class="acc-label">${asset.type === 'credit' ? '当前欠款' : '余额'}</div>
         </div>
     `;
 
