@@ -1,30 +1,79 @@
 package com.beicai.app;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 记账要素解析器 - 从OCR文本中提取金额、商户、分类、日期
- * 使用规则引擎（正则 + 关键词匹配），完全离线运行
+ * 记账要素解析器 - 从无障碍节点树或空间OCR结果中提取金额、商户、分类、支付方式、日期
+ * 纯 Java 实现（零 android.* / org.json.* 依赖），可直接运行 JVM JUnit 单测
  */
 public class TransactionParser {
 
+    /** 空间文本盒（来自无障碍节点或 ML Kit OCR Line） */
+    public static class TextBox {
+        public final String text;
+        public final int left;
+        public final int top;
+        public final int right;
+        public final int bottom;
+
+        public TextBox(String text, int left, int top, int right, int bottom) {
+            this.text = text != null ? text.trim() : "";
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
+        }
+
+        public int width() {
+            return Math.max(0, right - left);
+        }
+
+        public int height() {
+            return Math.max(0, bottom - top);
+        }
+
+        public int centerX() {
+            return (left + right) / 2;
+        }
+
+        public int centerY() {
+            return (top + bottom) / 2;
+        }
+    }
+
     /** 解析结果 */
     public static class ParseResult {
-        public String amount;      // 金额字符串，如 "25.50"
-        public String type;        // "expense" 或 "income"
-        public String category;    // 分类名称
-        public String icon;        // 分类图标
-        public String merchant;    // 商户名
-        public String note;        // 备注
-        public String date;        // 日期 YYYY-MM-DD
-        public double confidence;  // 置信度 0.0~1.0
+        public String amount;        // 金额字符串，如 "25.50"
+        public String type;          // "expense" 或 "income"
+        public String category;      // 分类名称
+        public String icon;          // 分类图标
+        public String merchant;      // 商户名
+        public String paymentMethod; // 支付方式（如 花呗 / 微信零钱 / 招商银行信用卡(8848)）
+        public String note;          // 备注
+        public String date;          // 日期 YYYY-MM-DD
+        public double confidence;    // 置信度 0.0~1.0
+        public String source;        // "accessibility" / "ocr" / "local_gemma" / "cloud"
+    }
+
+    private static class AmountCandidate {
+        String amount;
+        double value;
+        boolean hasMinus;
+        boolean hasPlus;
+        int score;
+        int rowIndex;
+        int boxHeight;
     }
 
     // ==================== 分类关键词映射（支出） ====================
@@ -105,7 +154,6 @@ public class TransactionParser {
         put("年金", "time-outline");
     }};
 
-    // ==================== 已知商户名 ====================
     private static final String[] KNOWN_MERCHANTS = {
         "肯德基","麦当劳","星巴克","瑞幸","海底捞","必胜客","蜜雪冰城","喜茶","奈雪",
         "美团","饿了么","淘宝","京东","拼多多","天猫","苏宁","唯品会",
@@ -118,36 +166,191 @@ public class TransactionParser {
         "支付宝","微信","云闪付","银联"
     };
 
-    // ==================== 金额提取正则（支持千分位逗号） ====================
-    // 优先级1：人民币符号后跟数字
-    private static final Pattern AMOUNT_CNY_PATTERN = Pattern.compile("[¥￥]\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)");
-    // 优先级2：关键词后的金额
-    private static final Pattern AMOUNT_KEYWORD_PATTERN = Pattern.compile(
-        "(?:金额|支付|消费|付款|实付|实收|合计|总计|总额|价格|售价|花费|支出|收入|到账|充值|提现)[：:￥¥]?\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)"
+    private static final String[] MERCHANT_KEYS = {
+        "收款方", "收款商户", "商户全称", "交易对方", "商品说明", "商家", "商户", "店铺", "门店", "付款给"
+    };
+
+    private static final String[] PAYMENT_METHOD_KEYS = {
+        "付款方式", "支付方式", "扣款方式", "收款方式", "资金渠道"
+    };
+
+    private static final String[] NEGATIVE_AMOUNT_CONTEXT = {
+        "优惠", "立减", "满减", "红包", "优惠券", "抵扣", "立省", "返现",
+        "余额", "可用额度", "剩余额度", "积分", "原价", "手续费", "最高可领",
+        "提额", "年化", "广告", "元起", "代金券", "已省"
+    };
+
+    private static final String[] POSITIVE_AMOUNT_CONTEXT = {
+        "支付成功", "付款成功", "实付", "实收", "付款金额", "交易金额", "账单详情", "向商户付款", "收款成功", "退款成功"
+    };
+
+    private static final String[] UI_HEADER_STOPWORDS = {
+        "支付成功", "付款成功", "收款成功", "交易成功", "退款成功", "账单详情",
+        "当前状态", "完成", "确定", "返回", "支付完成", "全部账单", "商家订单"
+    };
+
+    // ==================== 正则 ====================
+    private static final Pattern AMOUNT_CNY_PATTERN = Pattern.compile(
+        "([+-])?\\s*[¥￥]\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)"
     );
-    // 优先级3：通用金额格式（带两位小数的数字，支持千分位，排除年份）
+    private static final Pattern AMOUNT_SIGNED_PATTERN = Pattern.compile(
+        "(?<!\\d)([+-])\\s*[¥￥]?\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{2}))(?!\\d)"
+    );
+    private static final Pattern AMOUNT_KEYWORD_PATTERN = Pattern.compile(
+        "(?:金额|支付|消费|付款|实付|实收|合计|总计|总额|价格|售价|花费|支出|收入|到账|充值|提现)[：:￥¥\\s]*([+-])?\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)"
+    );
     private static final Pattern AMOUNT_GENERIC_PATTERN = Pattern.compile(
         "(?<!\\d)(?!\\d{4}[年.-/])(\\d{1,3}(?:,\\d{3})+\\.\\d{2}|\\d{1,6}\\.\\d{2})(?!\\d)"
     );
+    private static final Pattern AMOUNT_SIMPLE_NUMBER_PATTERN = Pattern.compile(
+        "^([+-])?\\s*[¥￥]?\\s*(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)\\s*元?$"
+    );
 
-    // ==================== 日期提取正则 ====================
+    private static final Pattern PAYMENT_METHOD_FALLBACK_PATTERN = Pattern.compile(
+        "([\\u4e00-\\u9fa5]{2,8}银行(?:信用卡|储蓄卡|借记卡)?(?:\\s*[（(]\\d{4}[)）])?|微信零钱|零钱通|支付宝余额|花呗|借呗|余额宝|京东白条|美团月付|抖音月付|云闪付|数字人民币|零钱)"
+    );
+
     private static final Pattern DATE_CN_PATTERN = Pattern.compile("(\\d{4})年(\\d{1,2})月(\\d{1,2})日");
     private static final Pattern DATE_DOT_PATTERN = Pattern.compile("(20\\d{2})\\.(\\d{1,2})\\.(\\d{1,2})");
     private static final Pattern DATE_DASH_PATTERN = Pattern.compile("(20\\d{2})-(\\d{1,2})-(\\d{1,2})");
     private static final Pattern DATE_SLASH_PATTERN = Pattern.compile("(20\\d{2})/(\\d{1,2})/(\\d{1,2})");
 
-    // ==================== 商户名提取正则 ====================
     private static final Pattern MERCHANT_PATTERN = Pattern.compile(
-        "(?:商户|商家|收款方|店铺|门店|收款商户|交易对方)[：:]?\\s*(.+?)(?:\\s|$)"
+        "(?:商户全称|收款商户|收款方|交易对方|商品说明|商户|商家|店铺|门店|付款给)[：:]?\\s*(.+?)(?:\\s|$)"
+    );
+    private static final Pattern PAYMENT_KEY_PATTERN = Pattern.compile(
+        "(?:付款方式|支付方式|扣款方式|收款方式|资金渠道)[：:]?\\s*(.+?)(?:\\s|$)"
+    );
+
+    private static final Pattern STATUS_BAR_NOISE = Pattern.compile(
+        "^\\d{1,2}:\\d{2}$|" +
+        "^\\d{1,2}:\\d{2}\\s*(AM|PM)$|" +
+        "^\\d+%$|" +
+        "^(LTE|5G|4G|Wi-?Fi|\\d+\\.\\d+G)$|" +
+        "^(中国移动|中国联通|中国电信)$|" +
+        "^(HD|VoLTE|VPN)$|" +
+        "^(返回|主页|最近)$|" +
+        "^\\d+条未读$|" +
+        "^(截图|截屏|分享|编辑)$"
     );
 
     /**
-     * 解析OCR文本，提取记账要素
-     * @param text OCR识别出的文本
-     * @return 解析结果
+     * 基于空间坐标文本盒进行结构化解析（无障碍节点树 / ML Kit Spatial OCR 通用）
+     */
+    public static ParseResult parseBoxes(
+        List<TextBox> boxes,
+        int screenWidth,
+        int screenHeight,
+        String packageName,
+        String source
+    ) {
+        ParseResult result = new ParseResult();
+        result.type = "expense";
+        result.category = "其他";
+        result.icon = CATEGORY_ICON_MAP.get("其他");
+        result.date = getTodayDate();
+        result.confidence = 0.0;
+        result.source = source != null ? source : "ocr";
+
+        if (boxes == null || boxes.isEmpty()) {
+            return result;
+        }
+
+        // 1. 过滤顶部状态栏及噪声文本盒
+        List<TextBox> cleanBoxes = new ArrayList<>();
+        int topCutoff = screenHeight > 0 ? (int) (screenHeight * 0.045) : 0;
+        for (TextBox box : boxes) {
+            if (box == null || box.text.isEmpty()) continue;
+            if (topCutoff > 0 && box.bottom <= topCutoff) continue;
+            if (STATUS_BAR_NOISE.matcher(box.text).matches()) continue;
+            if (box.text.matches("^[上下]午\\s*\\d{1,2}:\\d{2}$")) continue;
+            cleanBoxes.add(box);
+        }
+
+        if (cleanBoxes.isEmpty()) {
+            return result;
+        }
+
+        // 2. 按视觉行分组（行内 left 升序，行间 top 升序）
+        List<List<TextBox>> rows = groupIntoVisualRows(cleanBoxes);
+        List<String> rowTexts = new ArrayList<>();
+        StringBuilder fullTextBuilder = new StringBuilder();
+        for (List<TextBox> row : rows) {
+            StringBuilder lineSb = new StringBuilder();
+            for (TextBox b : row) {
+                if (lineSb.length() > 0) lineSb.append(' ');
+                lineSb.append(b.text);
+            }
+            String lineStr = lineSb.toString();
+            rowTexts.add(lineStr);
+            if (fullTextBuilder.length() > 0) fullTextBuilder.append('\n');
+            fullTextBuilder.append(lineStr);
+        }
+        String fullText = fullTextBuilder.toString();
+
+        // 3. 空间字号加权金额评分
+        int medianHeight = computeMedianHeight(cleanBoxes);
+        AmountCandidate bestAmount = findBestAmountCandidate(rows, rowTexts, medianHeight, screenHeight);
+        if (bestAmount != null) {
+            result.amount = bestAmount.amount;
+        } else {
+            result.amount = extractAmount(fullText);
+        }
+
+        // 4. 同行两列 / 跨行键值对提取商户与支付方式
+        result.merchant = extractKeyValueFromRows(rows, MERCHANT_KEYS);
+        if (result.merchant == null && bestAmount != null) {
+            result.merchant = extractMerchantAboveAmount(rows, bestAmount.rowIndex);
+        }
+        if (result.merchant == null) {
+            result.merchant = extractMerchant(fullText);
+        }
+
+        result.paymentMethod = extractKeyValueFromRows(rows, PAYMENT_METHOD_KEYS);
+        if (result.paymentMethod == null) {
+            result.paymentMethod = extractPaymentMethodFallback(fullText);
+        }
+        result.paymentMethod = normalizePaymentMethod(result.paymentMethod, packageName);
+
+        // 5. 提取日期
+        result.date = extractDate(fullText);
+
+        // 6. 判断支出/收入（结合空间主金额正负号）
+        boolean isIncome = detectIncome(fullText);
+        if (bestAmount != null) {
+            if (bestAmount.hasMinus && !containsStrongIncomeKeyword(fullText)) {
+                isIncome = false;
+            } else if (bestAmount.hasPlus && !containsStrongExpenseKeyword(fullText)) {
+                isIncome = true;
+            }
+        }
+        result.type = isIncome ? "income" : "expense";
+
+        // 7. 优先用商户名匹配分类，未命中再用全文匹配
+        String categorySource = (result.merchant != null && !result.merchant.isEmpty())
+            ? result.merchant
+            : fullText;
+        Map<String, String[]> targetMap = isIncome ? INCOME_CATEGORY_MAP : EXPENSE_CATEGORY_MAP;
+        result.category = matchCategory(categorySource, targetMap);
+        if ("其他".equals(result.category)) {
+            result.category = matchCategory(fullText, targetMap);
+        }
+        result.icon = resolveIcon(result.category);
+
+        // 8. 生成备注
+        result.note = generateNote(fullText, result.merchant);
+
+        // 9. 计算置信度
+        result.confidence = calculateConfidence(result);
+        return result;
+    }
+
+    /**
+     * 解析纯 OCR 文本，提取记账要素（支持多行键值及负号金额）
      */
     public static ParseResult parse(String text) {
         ParseResult result = new ParseResult();
+        result.source = "ocr";
         if (text == null || text.isEmpty()) {
             result.type = "expense";
             result.category = "其他";
@@ -157,59 +360,554 @@ public class TransactionParser {
             return result;
         }
 
-        // 预处理：过滤状态栏噪声行
         text = filterStatusBarNoise(text);
+        String[] lines = text.split("\\n");
 
         // 1. 提取金额
         result.amount = extractAmount(text);
 
-        // 2. 提取商户
+        // 2. 提取商户（优先同行/跨行键值）
         result.merchant = extractMerchant(text);
+        if (result.merchant == null) {
+            result.merchant = extractMultilineKeyValue(lines, MERCHANT_KEYS);
+        }
 
-        // 3. 提取日期
+        // 3. 提取支付方式
+        result.paymentMethod = extractPaymentMethodFromText(text, lines);
+        result.paymentMethod = normalizePaymentMethod(result.paymentMethod, null);
+
+        // 4. 提取日期
         result.date = extractDate(text);
 
-        // 4. 判断收入/支出并匹配分类
+        // 5. 判断收入/支出并匹配分类
         boolean isIncome = detectIncome(text);
         result.type = isIncome ? "income" : "expense";
 
-        if (isIncome) {
-            result.category = matchCategory(text, INCOME_CATEGORY_MAP);
-        } else {
-            result.category = matchCategory(text, EXPENSE_CATEGORY_MAP);
+        Map<String, String[]> targetMap = isIncome ? INCOME_CATEGORY_MAP : EXPENSE_CATEGORY_MAP;
+        result.category = matchCategory(
+            result.merchant != null && !result.merchant.isEmpty() ? result.merchant : text,
+            targetMap
+        );
+        if ("其他".equals(result.category)) {
+            result.category = matchCategory(text, targetMap);
         }
-        result.icon = CATEGORY_ICON_MAP.getOrDefault(result.category, "ellipsis-horizontal-outline");
+        result.icon = resolveIcon(result.category);
 
-        // 5. 生成备注
+        // 6. 生成备注
         result.note = generateNote(text, result.merchant);
 
-        // 6. 计算置信度
+        // 7. 计算置信度
         result.confidence = calculateConfidence(result);
 
         return result;
     }
 
-    /** 提取金额 */
-    private static String extractAmount(String text) {
-        // 优先级1：人民币符号
+    /** 根据分类名解析图标名称（与前端 js/categories.js 对齐） */
+    public static String resolveIcon(String category) {
+        if (category == null || category.isEmpty()) {
+            return "ellipsis-horizontal-outline";
+        }
+        return CATEGORY_ICON_MAP.getOrDefault(category, "ellipsis-horizontal-outline");
+    }
+
+    /** 规范化并严格校验日期字符串为 YYYY-MM-DD，非法值回退今天 */
+    public static String normalizeDate(String dateStr) {
+        if (dateStr == null || dateStr.trim().isEmpty()) {
+            return getTodayDate();
+        }
+        String s = dateStr.trim();
+        Matcher m = DATE_DASH_PATTERN.matcher(s);
+        if (m.find()) return formatDate(m.group(1), m.group(2), m.group(3));
+        m = DATE_SLASH_PATTERN.matcher(s);
+        if (m.find()) return formatDate(m.group(1), m.group(2), m.group(3));
+        m = DATE_DOT_PATTERN.matcher(s);
+        if (m.find()) return formatDate(m.group(1), m.group(2), m.group(3));
+        m = DATE_CN_PATTERN.matcher(s);
+        if (m.find()) return formatDate(m.group(1), m.group(2), m.group(3));
+        return getTodayDate();
+    }
+
+    /**
+     * 将 AI 模型（路线 2 Gemma / 路线 3 云端）返回的文本安全解析并合并到规则结果
+     * 纯 Java 解析，零 org.json 依赖
+     */
+    public static ParseResult mergeAiJson(ParseResult fallback, String aiRawOutput, String source) {
+        ParseResult merged = copyResult(fallback);
+        if (aiRawOutput == null || aiRawOutput.trim().isEmpty()) {
+            return merged;
+        }
+
+        String json = extractFirstJsonObject(aiRawOutput);
+        if (json == null) {
+            return merged;
+        }
+
+        String amount = extractJsonStringField(json, "amount");
+        if (amount != null) {
+            String cleaned = amount.replaceAll("[¥￥,\\s+-]", "");
+            try {
+                double val = Double.parseDouble(cleaned);
+                if (val > 0 && val <= 9999999) {
+                    merged.amount = String.format(Locale.US, "%.2f", val);
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+
+        String type = extractJsonStringField(json, "type");
+        if (type != null) {
+            String lower = type.trim().toLowerCase(Locale.US);
+            if ("income".equals(lower) || "收入".equals(lower)) {
+                merged.type = "income";
+            } else if ("expense".equals(lower) || "支出".equals(lower)) {
+                merged.type = "expense";
+            }
+        }
+
+        String category = extractJsonStringField(json, "category");
+        if (category != null && !category.trim().isEmpty()) {
+            String trimmedCat = category.trim();
+            if (CATEGORY_ICON_MAP.containsKey(trimmedCat)) {
+                merged.category = trimmedCat;
+                merged.icon = resolveIcon(trimmedCat);
+            }
+        }
+
+        String merchant = extractJsonStringField(json, "merchant");
+        if (merchant != null && !merchant.trim().isEmpty()) {
+            merged.merchant = merchant.trim();
+        }
+
+        String paymentMethod = extractJsonStringField(json, "paymentMethod");
+        if (paymentMethod != null && !paymentMethod.trim().isEmpty()) {
+            merged.paymentMethod = paymentMethod.trim();
+        }
+
+        String date = extractJsonStringField(json, "date");
+        if (date != null && !date.trim().isEmpty()) {
+            String normalized = normalizeDate(date);
+            merged.date = normalized;
+        }
+
+        String note = extractJsonStringField(json, "note");
+        if (note != null && !note.trim().isEmpty()) {
+            merged.note = note.trim();
+        } else if ((merged.note == null || merged.note.isEmpty()) && merged.merchant != null) {
+            merged.note = merged.merchant;
+        }
+
+        merged.source = source != null ? source : merged.source;
+        merged.confidence = Math.max(merged.confidence, calculateConfidence(merged));
+        if (merged.amount != null && !merged.amount.isEmpty()) {
+            merged.confidence = Math.max(merged.confidence, 0.85);
+        }
+        return merged;
+    }
+
+    private static ParseResult copyResult(ParseResult src) {
+        ParseResult dst = new ParseResult();
+        if (src == null) {
+            dst.type = "expense";
+            dst.category = "其他";
+            dst.icon = resolveIcon("其他");
+            dst.date = getTodayDate();
+            dst.confidence = 0.0;
+            dst.source = "ocr";
+            return dst;
+        }
+        dst.amount = src.amount;
+        dst.type = src.type != null ? src.type : "expense";
+        dst.category = src.category != null ? src.category : "其他";
+        dst.icon = src.icon != null ? src.icon : resolveIcon(dst.category);
+        dst.merchant = src.merchant;
+        dst.paymentMethod = src.paymentMethod;
+        dst.note = src.note;
+        dst.date = src.date != null ? src.date : getTodayDate();
+        dst.confidence = src.confidence;
+        dst.source = src.source;
+        return dst;
+    }
+
+    static String extractFirstJsonObject(String raw) {
+        String cleaned = raw.replaceAll("(?s)```(?:json)?\\s*", "").replace("```", "").trim();
+        int start = cleaned.indexOf('{');
+        if (start < 0) return null;
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = start; i < cleaned.length(); i++) {
+            char ch = cleaned.charAt(i);
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (ch == '\\' && inString) {
+                escaped = true;
+                continue;
+            }
+            if (ch == '"') {
+                inString = !inString;
+                continue;
+            }
+            if (!inString) {
+                if (ch == '{') depth++;
+                else if (ch == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        return cleaned.substring(start, i + 1);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String extractJsonStringField(String json, String fieldName) {
+        // 匹配字符串值或数字值
+        Pattern strPat = Pattern.compile(
+            "\"" + Pattern.quote(fieldName) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\""
+        );
+        Matcher sm = strPat.matcher(json);
+        if (sm.find()) {
+            return unescapeJsonString(sm.group(1));
+        }
+        Pattern numPat = Pattern.compile(
+            "\"" + Pattern.quote(fieldName) + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)"
+        );
+        Matcher nm = numPat.matcher(json);
+        if (nm.find()) {
+            return nm.group(1);
+        }
+        return null;
+    }
+
+    private static String unescapeJsonString(String s) {
+        return s.replace("\\\"", "\"")
+            .replace("\\\\", "\\")
+            .replace("\\n", " ")
+            .replace("\\r", "")
+            .replace("\\t", " ");
+    }
+
+    // ==================== 空间行分组与金额打分 ====================
+
+    private static List<List<TextBox>> groupIntoVisualRows(List<TextBox> boxes) {
+        List<TextBox> sorted = new ArrayList<>(boxes);
+        Collections.sort(sorted, (a, b) -> {
+            int cmp = Integer.compare(a.centerY(), b.centerY());
+            return cmp != 0 ? cmp : Integer.compare(a.left, b.left);
+        });
+
+        List<List<TextBox>> rows = new ArrayList<>();
+        List<Integer> rowCenterYs = new ArrayList<>();
+        List<Integer> rowHeights = new ArrayList<>();
+
+        for (TextBox box : sorted) {
+            int bestRow = -1;
+            int minDiff = Integer.MAX_VALUE;
+            for (int i = 0; i < rows.size(); i++) {
+                int tol = Math.max(12, (int) (Math.min(box.height(), rowHeights.get(i)) * 0.6));
+                int diff = Math.abs(box.centerY() - rowCenterYs.get(i));
+                if (diff <= tol && diff < minDiff) {
+                    minDiff = diff;
+                    bestRow = i;
+                }
+            }
+            if (bestRow >= 0) {
+                List<TextBox> row = rows.get(bestRow);
+                row.add(box);
+                int sumY = 0;
+                int maxH = 0;
+                for (TextBox b : row) {
+                    sumY += b.centerY();
+                    if (b.height() > maxH) maxH = b.height();
+                }
+                rowCenterYs.set(bestRow, sumY / row.size());
+                rowHeights.set(bestRow, maxH);
+            } else {
+                List<TextBox> newRow = new ArrayList<>();
+                newRow.add(box);
+                rows.add(newRow);
+                rowCenterYs.add(box.centerY());
+                rowHeights.add(Math.max(1, box.height()));
+            }
+        }
+
+        // 行内按 X 升序，行间按平均 Y 升序
+        for (List<TextBox> row : rows) {
+            Collections.sort(row, Comparator.comparingInt(a -> a.left));
+        }
+        rows.sort(Comparator.comparingInt(r -> r.get(0).top));
+        return rows;
+    }
+
+    private static int computeMedianHeight(List<TextBox> boxes) {
+        List<Integer> heights = new ArrayList<>();
+        for (TextBox b : boxes) {
+            if (b.height() > 0) heights.add(b.height());
+        }
+        if (heights.isEmpty()) return 1;
+        Collections.sort(heights);
+        return heights.get(heights.size() / 2);
+    }
+
+    private static AmountCandidate findBestAmountCandidate(
+        List<List<TextBox>> rows,
+        List<String> rowTexts,
+        int medianHeight,
+        int screenHeight
+    ) {
+        AmountCandidate best = null;
+        for (int r = 0; r < rows.size(); r++) {
+            List<TextBox> row = rows.get(r);
+            String rowText = rowTexts.get(r);
+            String prevRowText = r > 0 ? rowTexts.get(r - 1) : "";
+            String nextRowText = r + 1 < rowTexts.size() ? rowTexts.get(r + 1) : "";
+
+            for (TextBox box : row) {
+                AmountCandidate cand = extractCandidateFromBox(box, r, rowText, prevRowText, nextRowText, medianHeight, screenHeight);
+                if (cand == null) continue;
+                if (best == null || cand.score > best.score || (cand.score == best.score && cand.boxHeight > best.boxHeight)) {
+                    best = cand;
+                }
+            }
+        }
+        return (best != null && best.score >= -10) ? best : null;
+    }
+
+    private static AmountCandidate extractCandidateFromBox(
+        TextBox box,
+        int rowIndex,
+        String rowText,
+        String prevRowText,
+        String nextRowText,
+        int medianHeight,
+        int screenHeight
+    ) {
+        String text = box.text;
+        String sign = null;
+        String numStr = null;
+        boolean hasCurrencySymbol = false;
+
         Matcher m = AMOUNT_CNY_PATTERN.matcher(text);
         if (m.find()) {
-            return formatAmount(m.group(1));
+            sign = m.group(1);
+            numStr = m.group(2);
+            hasCurrencySymbol = true;
+        } else if ((m = AMOUNT_SIGNED_PATTERN.matcher(text)).find()) {
+            sign = m.group(1);
+            numStr = m.group(2);
+        } else if ((m = AMOUNT_GENERIC_PATTERN.matcher(text)).find()) {
+            numStr = m.group(1);
+        } else if ((m = AMOUNT_SIMPLE_NUMBER_PATTERN.matcher(text)).matches() && box.height() >= medianHeight * 1.35) {
+            // 仅对明显放大的独立数字盒子放行（防止把订单号、日期当金额）
+            sign = m.group(1);
+            numStr = m.group(2);
         }
 
-        // 优先级2：关键词后的数字
+        if (numStr == null) return null;
+        // 过滤明显像时间或日期或极长号码的盒子
+        if (text.contains(":") || text.contains("：") && numStr.length() > 8) {
+            if (!hasCurrencySymbol) return null;
+        }
+
+        double val;
+        try {
+            val = Double.parseDouble(numStr.replace(",", ""));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (val < 0.01 || val > 9999999) return null;
+
+        int score = 0;
+        // 字号权重
+        if (medianHeight > 0) {
+            double ratio = (double) box.height() / medianHeight;
+            if (ratio >= 1.6) score += 50;
+            else if (ratio >= 1.3) score += 25;
+        }
+        // 符号权重
+        if (hasCurrencySymbol) score += 15;
+        if ("-".equals(sign) || "+".equals(sign)) score += 15;
+        if (numStr.contains(".")) score += 8;
+
+        // 上下文正负权重
+        String nearContext = prevRowText + " " + rowText;
+        for (String kw : POSITIVE_AMOUNT_CONTEXT) {
+            if (nearContext.contains(kw)) {
+                score += 20;
+                break;
+            }
+        }
+        // 若是同行噪声词，强惩罚 -80；若仅相邻行有“优惠”，只惩罚该行数值本身更小的情况
+        boolean penalized = false;
+        for (String neg : NEGATIVE_AMOUNT_CONTEXT) {
+            if (rowText.contains(neg)) {
+                score -= 80;
+                penalized = true;
+                break;
+            }
+        }
+        if (!penalized && (text.startsWith("已省") || text.startsWith("优惠"))) {
+            score -= 80;
+        }
+        // 忽略远下方广告/推广行
+        if (screenHeight > 0) {
+            double yRatio = (double) box.centerY() / screenHeight;
+            if (yRatio >= 0.10 && yRatio <= 0.60) {
+                score += 10;
+            } else if (yRatio > 0.78) {
+                score -= 20;
+            }
+        }
+        // 避免“退款/查看”等按钮行干扰
+        if (nextRowText.contains("优惠券") && rowText.contains("减")) {
+            score -= 40;
+        }
+
+        AmountCandidate c = new AmountCandidate();
+        c.amount = String.format(Locale.US, "%.2f", val);
+        c.value = val;
+        c.hasMinus = "-".equals(sign);
+        c.hasPlus = "+".equals(sign);
+        c.score = score;
+        c.rowIndex = rowIndex;
+        c.boxHeight = box.height();
+        return c;
+    }
+
+    private static String extractKeyValueFromRows(List<List<TextBox>> rows, String[] keys) {
+        for (int r = 0; r < rows.size(); r++) {
+            List<TextBox> row = rows.get(r);
+            for (int c = 0; c < row.size(); c++) {
+                String cell = cleanColon(row.get(c).text);
+                for (String key : keys) {
+                    if (cell.equals(key)) {
+                        // 优先同行右侧
+                        if (c + 1 < row.size()) {
+                            String rightVal = cleanValue(row.get(c + 1).text);
+                            if (isValidFieldValue(rightVal)) return rightVal;
+                        }
+                        // 其次下一行
+                        if (r + 1 < rows.size() && !rows.get(r + 1).isEmpty()) {
+                            String nextVal = cleanValue(rows.get(r + 1).get(0).text);
+                            if (isValidFieldValue(nextVal)) return nextVal;
+                        }
+                    } else if (cell.startsWith(key)) {
+                        String rest = cell.substring(key.length()).replaceAll("^[：:\\s]+", "").trim();
+                        if (isValidFieldValue(rest)) {
+                            return rest;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String extractMerchantAboveAmount(List<List<TextBox>> rows, int amountRowIndex) {
+        for (int r = amountRowIndex - 1; r >= 0 && r >= amountRowIndex - 2; r--) {
+            for (TextBox box : rows.get(r)) {
+                String t = box.text.trim();
+                if (t.length() < 2 || t.length() > 28) continue;
+                if (isHeaderStopword(t)) continue;
+                if (t.matches("^[\\d.¥￥,+-]+$")) continue;
+                if (t.contains("账单") || t.contains("状态")) continue;
+                return t;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isHeaderStopword(String s) {
+        for (String w : UI_HEADER_STOPWORDS) {
+            if (s.equals(w)) return true;
+        }
+        return false;
+    }
+
+    private static String extractMultilineKeyValue(String[] lines, String[] keys) {
+        for (int i = 0; i < lines.length; i++) {
+            String trimmed = cleanColon(lines[i]);
+            for (String key : keys) {
+                if (trimmed.equals(key) && i + 1 < lines.length) {
+                    String next = cleanValue(lines[i + 1]);
+                    if (isValidFieldValue(next)) return next;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String cleanColon(String s) {
+        return s == null ? "" : s.trim().replaceAll("[：:]+$", "").trim();
+    }
+
+    private static String cleanValue(String s) {
+        return s == null ? "" : s.trim().replaceAll("^[：:\\s]+", "").trim();
+    }
+
+    private static boolean isValidFieldValue(String v) {
+        if (v == null || v.isEmpty() || v.length() > 40) return false;
+        if (v.matches("^[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?$")) return false;
+        return !isHeaderStopword(v);
+    }
+
+    private static String extractPaymentMethodFromText(String text, String[] lines) {
+        Matcher m = PAYMENT_KEY_PATTERN.matcher(text);
+        if (m.find()) {
+            String val = m.group(1).trim();
+            if (isValidFieldValue(val)) return val;
+        }
+        String multi = extractMultilineKeyValue(lines, PAYMENT_METHOD_KEYS);
+        if (multi != null) return multi;
+        return extractPaymentMethodFallback(text);
+    }
+
+    private static String extractPaymentMethodFallback(String text) {
+        Matcher m = PAYMENT_METHOD_FALLBACK_PATTERN.matcher(text);
+        if (m.find()) {
+            return m.group(1).trim();
+        }
+        return null;
+    }
+
+    private static String normalizePaymentMethod(String method, String packageName) {
+        if (method == null || method.trim().isEmpty()) {
+            return null;
+        }
+        String cleaned = method.trim().replaceAll("\\s+", "");
+        if ("零钱".equals(cleaned) && "com.tencent.mm".equals(packageName)) {
+            return "微信零钱";
+        }
+        if ("余额".equals(cleaned) && "com.eg.android.AlipayGphone".equals(packageName)) {
+            return "支付宝余额";
+        }
+        return cleaned;
+    }
+
+    // ==================== 纯文本兼容辅助方法 ====================
+
+    private static String extractAmount(String text) {
+        Matcher m = AMOUNT_CNY_PATTERN.matcher(text);
+        if (m.find()) {
+            return formatAmount(m.group(2));
+        }
+
         m = AMOUNT_KEYWORD_PATTERN.matcher(text);
         if (m.find()) {
-            return formatAmount(m.group(1));
+            return formatAmount(m.group(2));
         }
 
-        // 优先级3：通用金额格式
+        m = AMOUNT_SIGNED_PATTERN.matcher(text);
+        if (m.find()) {
+            return formatAmount(m.group(2));
+        }
+
         m = AMOUNT_GENERIC_PATTERN.matcher(text);
         String bestAmount = null;
         while (m.find()) {
             String candidate = m.group(1).replace(",", "");
             double val = Double.parseDouble(candidate);
-            // 合理范围：0.01 ~ 999999
             if (val >= 0.01 && val <= 999999) {
                 if (bestAmount == null || val > Double.parseDouble(bestAmount)) {
                     bestAmount = candidate;
@@ -219,7 +917,6 @@ public class TransactionParser {
         return bestAmount != null ? formatAmount(bestAmount) : null;
     }
 
-    /** 格式化金额为两位小数（支持千分位逗号） */
     private static String formatAmount(String amount) {
         try {
             double val = Double.parseDouble(amount.replace(",", ""));
@@ -229,61 +926,38 @@ public class TransactionParser {
         }
     }
 
-    /** 提取商户名 */
     private static String extractMerchant(String text) {
-        // 方式1：关键词提取
         Matcher m = MERCHANT_PATTERN.matcher(text);
         if (m.find()) {
-            String merchant = m.group(1).trim();
-            // 清理商户名中的无关字符
-            merchant = merchant.replaceAll("[\\s\\n]+", "");
-            if (merchant.length() > 1 && merchant.length() <= 30) {
+            String merchant = m.group(1).trim().replaceAll("[\\s\\n]+", "");
+            if (merchant.length() > 1 && merchant.length() <= 30 && !isHeaderStopword(merchant)) {
                 return merchant;
             }
         }
-
-        // 方式2：已知商户名匹配
         for (String merchant : KNOWN_MERCHANTS) {
             if (text.contains(merchant)) {
                 return merchant;
             }
         }
-
         return null;
     }
 
-    /** 提取日期 */
     private static String extractDate(String text) {
-        Matcher m;
+        Matcher m = DATE_CN_PATTERN.matcher(text);
+        if (m.find()) return formatDate(m.group(1), m.group(2), m.group(3));
 
-        // 中文日期格式
-        m = DATE_CN_PATTERN.matcher(text);
-        if (m.find()) {
-            return formatDate(m.group(1), m.group(2), m.group(3));
-        }
-
-        // 点分隔
         m = DATE_DOT_PATTERN.matcher(text);
-        if (m.find()) {
-            return formatDate(m.group(1), m.group(2), m.group(3));
-        }
+        if (m.find()) return formatDate(m.group(1), m.group(2), m.group(3));
 
-        // 横线分隔
         m = DATE_DASH_PATTERN.matcher(text);
-        if (m.find()) {
-            return formatDate(m.group(1), m.group(2), m.group(3));
-        }
+        if (m.find()) return formatDate(m.group(1), m.group(2), m.group(3));
 
-        // 斜线分隔
         m = DATE_SLASH_PATTERN.matcher(text);
-        if (m.find()) {
-            return formatDate(m.group(1), m.group(2), m.group(3));
-        }
+        if (m.find()) return formatDate(m.group(1), m.group(2), m.group(3));
 
         return getTodayDate();
     }
 
-    /** 格式化并严格校验日期为 YYYY-MM-DD，非法日期回退今天 */
     private static String formatDate(String year, String month, String day) {
         try {
             int y = Integer.parseInt(year);
@@ -296,22 +970,19 @@ public class TransactionParser {
             cal.setLenient(false);
             cal.set(y, m - 1, d, 0, 0, 0);
             cal.set(Calendar.MILLISECOND, 0);
-            cal.getTime(); // 触发严格校验（如 2026-02-30）
+            cal.getTime();
             return String.format(Locale.US, "%04d-%02d-%02d", y, m, d);
         } catch (Exception e) {
             return getTodayDate();
         }
     }
 
-    /** 获取今天日期 */
     private static String getTodayDate() {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
     }
 
-    /** 判断是否为收入（排除“收款方/收款商户/申请退款”等支出页面干扰词） */
-    private static boolean detectIncome(String text) {
-        // 移除容易引起误判的固定标签短语
-        String sanitized = text
+    private static String sanitizeIncomeText(String text) {
+        return text
             .replace("收款方", "")
             .replace("收款商户", "")
             .replace("收款账户", "")
@@ -319,7 +990,10 @@ public class TransactionParser {
             .replace("申请退款", "")
             .replace("可申请退款", "")
             .replace("退款说明", "");
+    }
 
+    private static boolean containsStrongIncomeKeyword(String text) {
+        String sanitized = sanitizeIncomeText(text);
         String[] strongIncomeKeywords = {
             "退款成功", "退款到账", "已退款", "退回账户",
             "收款成功", "收到转账", "收钱码收款",
@@ -327,40 +1001,41 @@ public class TransactionParser {
             "红包收入", "压岁钱", "分红", "股息", "理财收益", "利息收入"
         };
         for (String keyword : strongIncomeKeywords) {
-            if (sanitized.contains(keyword)) {
-                return true;
-            }
+            if (sanitized.contains(keyword)) return true;
         }
+        return false;
+    }
 
-        // 若存在明确的支出信号，则不再按弱收入关键词误判
+    private static boolean containsStrongExpenseKeyword(String text) {
+        String sanitized = sanitizeIncomeText(text);
         String[] expenseSignals = {
             "支付成功", "付款成功", "付款给", "实付", "扣款",
             "交易成功", "消费", "支出", "向商户付款"
         };
-        boolean hasExpenseSignal = false;
         for (String sig : expenseSignals) {
-            if (sanitized.contains(sig)) {
-                hasExpenseSignal = true;
-                break;
-            }
+            if (sanitized.contains(sig)) return true;
         }
-        if (hasExpenseSignal) {
+        return false;
+    }
+
+    private static boolean detectIncome(String text) {
+        String sanitized = sanitizeIncomeText(text);
+        if (containsStrongIncomeKeyword(text)) {
+            return true;
+        }
+        if (containsStrongExpenseKeyword(text)) {
             return false;
         }
-
         String[] incomeKeywords = {
             "收入", "到账", "进账", "收款", "工资", "奖金", "利息", "收益",
             "报销", "退款", "返还", "提取", "提现", "转入", "存入"
         };
         for (String keyword : incomeKeywords) {
-            if (sanitized.contains(keyword)) {
-                return true;
-            }
+            if (sanitized.contains(keyword)) return true;
         }
         return false;
     }
 
-    /** 匹配分类 */
     private static String matchCategory(String text, Map<String, String[]> categoryMap) {
         for (Map.Entry<String, String[]> entry : categoryMap.entrySet()) {
             for (String keyword : entry.getValue()) {
@@ -372,38 +1047,22 @@ public class TransactionParser {
         return "其他";
     }
 
-    // 状态栏/系统UI相关的噪声模式（全部锚定整行，避免误杀正常商户名）
-    private static final Pattern STATUS_BAR_NOISE = Pattern.compile(
-        "^\\d{1,2}:\\d{2}$|" +                      // 纯时间 "12:30"
-        "^\\d{1,2}:\\d{2}\\s*(AM|PM)$|" +            // "12:30 PM"
-        "^\\d+%$|" +                                 // 电量 "85%"
-        "^(LTE|5G|4G|Wi-?Fi|\\d+\\.\\d+G)$|" +       // 网络标识
-        "^(中国移动|中国联通|中国电信)$|" +           // 运营商
-        "^(HD|VoLTE|VPN)$|" +                        // 状态图标文字
-        "^(返回|主页|最近)$|" +                      // 导航栏
-        "^\\d+条未读$|" +                            // 通知数
-        "^(截图|截屏|分享|编辑)$"                    // 截图工具栏
-    );
-
-    /** 生成备注 */
     private static String generateNote(String text, String merchant) {
         if (merchant != null && !merchant.isEmpty()) {
             return merchant;
         }
-        // 尝试提取第一行有意义的文本作为备注
         String[] lines = text.split("\\n");
         for (String line : lines) {
             line = line.trim();
-            // 跳过过短、纯数字、或状态栏噪声
             if (line.length() < 2 || line.length() > 30) continue;
-            if (line.matches("^[\\d.¥￥]+$")) continue;
+            if (line.matches("^[\\d.¥￥,+-]+$")) continue;
             if (STATUS_BAR_NOISE.matcher(line).find()) continue;
+            if (isHeaderStopword(line)) continue;
             return line;
         }
         return "";
     }
 
-    /** 过滤状态栏噪声 */
     private static String filterStatusBarNoise(String text) {
         String[] lines = text.split("\\n");
         StringBuilder sb = new StringBuilder();
@@ -411,7 +1070,6 @@ public class TransactionParser {
             String trimmed = line.trim();
             if (trimmed.isEmpty()) continue;
             if (STATUS_BAR_NOISE.matcher(trimmed).matches()) continue;
-            // 跳过单独的时间格式行（如 "上午 10:30"）
             if (trimmed.matches("^[上下]午\\s*\\d{1,2}:\\d{2}$")) continue;
             if (sb.length() > 0) sb.append("\n");
             sb.append(trimmed);
@@ -419,13 +1077,13 @@ public class TransactionParser {
         return sb.toString();
     }
 
-    /** 计算置信度 */
     private static double calculateConfidence(ParseResult result) {
         double score = 0.0;
-        if (result.amount != null && !result.amount.equals("0.00")) score += 0.4;
-        if (result.merchant != null && !result.merchant.isEmpty()) score += 0.3;
-        if (result.category != null && !result.category.equals("其他")) score += 0.2;
-        if (result.date != null && !result.date.equals(getTodayDate())) score += 0.1;
-        return score;
+        if (result.amount != null && !result.amount.equals("0.00")) score += 0.45;
+        if (result.merchant != null && !result.merchant.isEmpty()) score += 0.25;
+        if (result.category != null && !result.category.equals("其他")) score += 0.15;
+        if (result.paymentMethod != null && !result.paymentMethod.isEmpty()) score += 0.10;
+        if (result.date != null && !result.date.equals(getTodayDate())) score += 0.05;
+        return Math.min(1.0, Math.round(score * 100.0) / 100.0);
     }
 }

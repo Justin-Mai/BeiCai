@@ -5,6 +5,7 @@ import { openMonthPicker, openDatePicker } from './date-picker.js';
 import { escapeHtml, renderIconHtml } from './utils.js';
 import { loadAccounts, getExchangeRates } from './store.js';
 import { getDisplayAssetIcon } from './assets.js';
+import { matchAccountByPaymentMethod } from './ai-book.js';
 
 let currentIconName = "restaurant-outline";
 let currentType = "expense";
@@ -1003,6 +1004,12 @@ export function openModalForNew(prefill) {
     editingId = null;
     editingTx = null;
     currentAccountId = (prefill && prefill.accountId) ? prefill.accountId : null;
+    if (!currentAccountId && prefill && prefill.paymentMethod) {
+        const matchedAccount = matchAccountByPaymentMethod(prefill.paymentMethod, loadAccounts());
+        if (matchedAccount) {
+            currentAccountId = matchedAccount.id;
+        }
+    }
     transferFromId = (prefill && prefill.fromAccountId) ? prefill.fromAccountId : null;
     transferToId = (prefill && prefill.toAccountId) ? prefill.toAccountId : null;
     keypadController.reset();

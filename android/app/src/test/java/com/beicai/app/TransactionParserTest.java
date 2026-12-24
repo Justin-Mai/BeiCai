@@ -3,7 +3,9 @@ package com.beicai.app;
 import org.junit.Test;
 
 import java.text.SimpleDateFormat;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 import static org.junit.Assert.assertEquals;
@@ -88,5 +90,82 @@ public class TransactionParserTest {
         assertEquals("expense", res.type);
         assertEquals("36.00", res.amount);
         assertEquals("餐饮", res.category);
+    }
+
+    @Test
+    public void spatialScoringPrefersLargeMainAmountOverCouponAndBalance() {
+        List<TransactionParser.TextBox> boxes = Arrays.asList(
+            new TransactionParser.TextBox("支付成功", 360, 260, 720, 320),
+            new TransactionParser.TextBox("¥38.50", 300, 420, 780, 560),
+            new TransactionParser.TextBox("优惠立减", 80, 700, 300, 745),
+            new TransactionParser.TextBox("-¥10.00", 800, 700, 1000, 745),
+            new TransactionParser.TextBox("可用余额", 80, 800, 300, 845),
+            new TransactionParser.TextBox("¥2340.00", 780, 800, 1000, 845),
+            new TransactionParser.TextBox("收款方", 80, 900, 280, 945),
+            new TransactionParser.TextBox("麦当劳", 780, 900, 1000, 945),
+            new TransactionParser.TextBox("支付方式", 80, 1000, 280, 1045),
+            new TransactionParser.TextBox("零钱", 860, 1000, 1000, 1045)
+        );
+        TransactionParser.ParseResult res = TransactionParser.parseBoxes(
+            boxes, 1080, 2400, "com.tencent.mm", "accessibility"
+        );
+        assertEquals("expense", res.type);
+        assertEquals("38.50", res.amount);
+        assertEquals("麦当劳", res.merchant);
+        assertEquals("餐饮", res.category);
+        assertEquals("微信零钱", res.paymentMethod);
+        assertEquals("accessibility", res.source);
+    }
+
+    @Test
+    public void wechatBillDetailWithNegativeLargeAmountAndBankCard() {
+        List<TransactionParser.TextBox> boxes = Arrays.asList(
+            new TransactionParser.TextBox("账单详情", 420, 160, 660, 210),
+            new TransactionParser.TextBox("瑞幸咖啡", 400, 340, 680, 400),
+            new TransactionParser.TextBox("-56.80", 300, 460, 780, 580),
+            new TransactionParser.TextBox("当前状态", 80, 720, 260, 765),
+            new TransactionParser.TextBox("支付成功", 800, 720, 1000, 765),
+            new TransactionParser.TextBox("支付方式", 80, 820, 260, 865),
+            new TransactionParser.TextBox("招商银行信用卡(8848)", 520, 820, 1000, 865),
+            new TransactionParser.TextBox("2026-12-22 14:20:00", 560, 920, 1000, 965)
+        );
+        TransactionParser.ParseResult res = TransactionParser.parseBoxes(
+            boxes, 1080, 2400, "com.tencent.mm", "ocr"
+        );
+        assertEquals("expense", res.type);
+        assertEquals("56.80", res.amount);
+        assertEquals("瑞幸咖啡", res.merchant);
+        assertEquals("餐饮", res.category);
+        assertEquals("招商银行信用卡(8848)", res.paymentMethod);
+        assertEquals("2026-12-22", res.date);
+    }
+
+    @Test
+    public void alipayMultilineKeyValueParsesMerchantAndHuabei() {
+        String text = "付款成功\n¥19.90\n收款方\n瑞幸咖啡\n付款方式\n花呗";
+        TransactionParser.ParseResult res = TransactionParser.parse(text);
+        assertEquals("expense", res.type);
+        assertEquals("19.90", res.amount);
+        assertEquals("瑞幸咖啡", res.merchant);
+        assertEquals("餐饮", res.category);
+        assertEquals("花呗", res.paymentMethod);
+    }
+
+    @Test
+    public void mergeAiJsonHandlesMarkdownFenceAndFallbacks() {
+        TransactionParser.ParseResult base = TransactionParser.parse("¥10.00");
+        String aiOutput = "```json\n{\"amount\":\"42.50\",\"type\":\"expense\",\"category\":\"交通\",\"merchant\":\"滴滴出行\",\"paymentMethod\":\"花呗\",\"date\":\"2026-99-99\",\"note\":\"打车回家\"}\n```";
+        TransactionParser.ParseResult merged = TransactionParser.mergeAiJson(base, aiOutput, "local_gemma");
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+
+        assertEquals("42.50", merged.amount);
+        assertEquals("expense", merged.type);
+        assertEquals("交通", merged.category);
+        assertEquals("bus-outline", merged.icon);
+        assertEquals("滴滴出行", merged.merchant);
+        assertEquals("花呗", merged.paymentMethod);
+        assertEquals(today, merged.date);
+        assertEquals("打车回家", merged.note);
+        assertEquals("local_gemma", merged.source);
     }
 }

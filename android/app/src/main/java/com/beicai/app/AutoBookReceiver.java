@@ -28,17 +28,18 @@ public class AutoBookReceiver extends Activity {
         // 窗口尽量小且透明，不遮挡前一个App
         getWindow().setLayout(1, 1);
 
-        Log.d(TAG, "AutoBookReceiver Activity 启动");
+        boolean dismissed = AutoBookAccessibilityService.dismissNotificationShade();
+        long delayMs = dismissed ? 450 : 900;
+        Log.d(TAG, "AutoBookReceiver Activity 启动, dismissShade=" + dismissed + ", delayMs=" + delayMs);
 
-        // 延迟1秒截图，让通知栏收起、前一个App界面显示
+        // 等待通知栏收起后，在后台线程执行无障碍直读/空间OCR，避免主线程阻塞
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            // 在后台线程执行截图+OCR，避免主线程死锁
             new Thread(this::doCapture).start();
-        }, 1000);
+        }, delayMs);
     }
 
     private void doCapture() {
-        Log.d(TAG, "开始截图");
+        Log.d(TAG, "开始采集交易界面");
 
         // 检查无障碍服务
         if (!AutoBookAccessibilityService.isRunning()) {
@@ -48,80 +49,97 @@ public class AutoBookReceiver extends Activity {
             return;
         }
 
-        // 截图
-        Bitmap screenshot = AutoBookAccessibilityService.takeScreenshotSync(10);
+        // 1. 优先尝试无障碍节点树直读（零延迟、字符准确）
+        TransactionParser.ParseResult bestResult = null;
+        AutoBookAccessibilityService.WindowCaptureResult winCap =
+            AutoBookAccessibilityService.captureWindowTextNodes();
+        if (winCap != null && winCap.boxes != null && !winCap.boxes.isEmpty()) {
+            bestResult = TransactionParser.parseBoxes(
+                winCap.boxes,
+                winCap.screenWidth,
+                winCap.screenHeight,
+                winCap.packageName,
+                "accessibility"
+            );
+            Log.d(TAG, "无障碍直读完成: amount=" + bestResult.amount + ", conf=" + bestResult.confidence);
+        }
 
-        // 裁剪状态栏
-        if (screenshot != null) {
-            int statusBarHeight = screenshot.getHeight() / 20;
-            if (statusBarHeight > 0 && statusBarHeight < screenshot.getHeight()) {
-                Bitmap cropped = Bitmap.createBitmap(
-                    screenshot, 0, statusBarHeight,
-                    screenshot.getWidth(), screenshot.getHeight() - statusBarHeight
-                );
-                screenshot.recycle();
-                screenshot = cropped;
+        // 2. 若无障碍未提取到金额或置信度不足，回退到截图 + 空间 OCR
+        if (bestResult == null || bestResult.amount == null || bestResult.confidence < 0.70) {
+            Bitmap screenshot = AutoBookAccessibilityService.takeScreenshotSync(10);
+            if (screenshot != null) {
+                int statusBarHeight = screenshot.getHeight() / 20;
+                if (statusBarHeight > 0 && statusBarHeight < screenshot.getHeight()) {
+                    Bitmap cropped = Bitmap.createBitmap(
+                        screenshot, 0, statusBarHeight,
+                        screenshot.getWidth(), screenshot.getHeight() - statusBarHeight
+                    );
+                    screenshot.recycle();
+                    screenshot = cropped;
+                }
+            }
+
+            if (screenshot != null) {
+                OcrService ocrService = new OcrService();
+                try {
+                    OcrService.SpatialOcrResult ocrRes = ocrService.recognizeWithBoxesSync(screenshot, 10);
+                    if (ocrRes != null && !ocrRes.boxes.isEmpty()) {
+                        String pkgHint = winCap != null ? winCap.packageName : null;
+                        TransactionParser.ParseResult ocrParsed = TransactionParser.parseBoxes(
+                            ocrRes.boxes, ocrRes.imageWidth, ocrRes.imageHeight, pkgHint, "ocr"
+                        );
+                        if (bestResult == null || ocrParsed.confidence >= bestResult.confidence) {
+                            // 保留无障碍中已提取到但 OCR 缺失的字段
+                            if (bestResult != null) {
+                                if ((ocrParsed.paymentMethod == null || ocrParsed.paymentMethod.isEmpty())
+                                    && bestResult.paymentMethod != null) {
+                                    ocrParsed.paymentMethod = bestResult.paymentMethod;
+                                }
+                                if ((ocrParsed.merchant == null || ocrParsed.merchant.isEmpty())
+                                    && bestResult.merchant != null) {
+                                    ocrParsed.merchant = bestResult.merchant;
+                                }
+                            }
+                            bestResult = ocrParsed;
+                        }
+                    }
+                } finally {
+                    if (!screenshot.isRecycled()) {
+                        screenshot.recycle();
+                    }
+                    ocrService.close();
+                }
             }
         }
 
-        if (screenshot == null) {
-            Log.e(TAG, "截图失败");
-            runOnUiThread(() -> Toast.makeText(this, "截图失败，请重试", Toast.LENGTH_SHORT).show());
+        if (bestResult == null) {
+            Log.e(TAG, "识别失败");
+            runOnUiThread(() -> Toast.makeText(this, "识别失败，请重试", Toast.LENGTH_SHORT).show());
             openMainActivity(null);
             return;
         }
 
-        Log.d(TAG, "截图成功，开始OCR");
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("amount", bestResult.amount != null ? bestResult.amount : "");
+            obj.put("type", bestResult.type != null ? bestResult.type : "expense");
+            obj.put("category", bestResult.category != null ? bestResult.category : "其他");
+            obj.put("icon", bestResult.icon != null ? bestResult.icon : "ellipsis-horizontal-outline");
+            obj.put("merchant", bestResult.merchant != null ? bestResult.merchant : "");
+            obj.put("paymentMethod", bestResult.paymentMethod != null ? bestResult.paymentMethod : "");
+            obj.put("note", bestResult.note != null ? bestResult.note : "");
+            obj.put("date", bestResult.date != null ? bestResult.date : "");
+            obj.put("confidence", bestResult.confidence);
+            obj.put("source", bestResult.source != null ? bestResult.source : "ocr");
 
-        // OCR识别
-        OcrService ocrService = new OcrService();
-        final Bitmap finalScreenshot = screenshot;
-        ocrService.recognize(finalScreenshot, new OcrService.OcrCallback() {
-            @Override
-            public void onSuccess(String text) {
-                try {
-                    Log.d(TAG, "OCR成功");
-                    TransactionParser.ParseResult parsed = TransactionParser.parse(text);
-
-                    JSONObject obj = new JSONObject();
-                    obj.put("amount", parsed.amount != null ? parsed.amount : "");
-                    obj.put("type", parsed.type != null ? parsed.type : "expense");
-                    obj.put("category", parsed.category != null ? parsed.category : "其他");
-                    obj.put("icon", parsed.icon != null ? parsed.icon : "ellipsis-horizontal-outline");
-                    obj.put("merchant", parsed.merchant != null ? parsed.merchant : "");
-                    obj.put("note", parsed.note != null ? parsed.note : "");
-                    obj.put("date", parsed.date != null ? parsed.date : "");
-                    obj.put("confidence", parsed.confidence);
-
-                    String resultJson = obj.toString();
-                    Log.d(TAG, "解析结果: " + resultJson);
-                    saveResultAndOpen(resultJson);
-                } catch (JSONException e) {
-                    Log.e(TAG, "构建解析结果JSON失败", e);
-                    runOnUiThread(() -> Toast.makeText(AutoBookReceiver.this, "解析失败，请重试", Toast.LENGTH_SHORT).show());
-                    openMainActivity(null);
-                } finally {
-                    if (!finalScreenshot.isRecycled()) {
-                        finalScreenshot.recycle();
-                    }
-                    ocrService.close();
-                }
-            }
-
-            @Override
-            public void onError(String error) {
-                try {
-                    Log.e(TAG, "OCR失败: " + error);
-                    runOnUiThread(() -> Toast.makeText(AutoBookReceiver.this, "识别失败，请重试", Toast.LENGTH_SHORT).show());
-                    openMainActivity(null);
-                } finally {
-                    if (!finalScreenshot.isRecycled()) {
-                        finalScreenshot.recycle();
-                    }
-                    ocrService.close();
-                }
-            }
-        });
+            String resultJson = obj.toString();
+            Log.d(TAG, "解析结果: " + resultJson);
+            saveResultAndOpen(resultJson);
+        } catch (JSONException e) {
+            Log.e(TAG, "构建解析结果JSON失败", e);
+            runOnUiThread(() -> Toast.makeText(AutoBookReceiver.this, "解析失败，请重试", Toast.LENGTH_SHORT).show());
+            openMainActivity(null);
+        }
     }
 
     /** 将结果存入 SharedPreferences，再打开 MainActivity */
