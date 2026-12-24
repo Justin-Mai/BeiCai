@@ -1,4 +1,5 @@
 import { getCategories } from './categories.js';
+import { escapeHtml } from './utils.js';
 
 let expensePieChart = null;
 let trendChart = null;
@@ -464,15 +465,15 @@ export function updateChartsDataByRange(allFlatTransactions, rangeObj) {
                 const iconName = (catInfo && catInfo.icon) || (txMatch && txMatch.icon) || 'ellipsis-horizontal-outline';
                 
                 return `
-                    <div class="ranking-item" data-category="${encodeURIComponent(item.name)}" data-amount="${item.value}">
+                    <div class="ranking-item" data-category="${encodeURIComponent(item.name)}" data-amount="${escapeHtml(item.value)}">
                         <div class="ranking-icon">
-                            <ion-icon name="${iconName}"></ion-icon>
+                            <ion-icon name="${escapeHtml(iconName)}"></ion-icon>
                         </div>
                         <div class="ranking-info">
                             <div class="ranking-top-row">
-                                <span class="ranking-name">${item.name}</span>
+                                <span class="ranking-name">${escapeHtml(item.name)}</span>
                                 <div class="ranking-amount-box">
-                                    <span class="ranking-amount">${item.value}</span>
+                                    <span class="ranking-amount">${escapeHtml(item.value)}</span>
                                     <span class="ranking-percent">${percent}%</span>
                                 </div>
                             </div>
@@ -600,7 +601,7 @@ function openCategoryRemarkBreakdown(categoryName, categoryType, categoryAmount,
             return `
                 <div class="remark-summary-item">
                     <div class="remark-summary-top-row">
-                        <span class="remark-summary-name" title="${item.name}">${item.name}</span>
+                        <span class="remark-summary-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
                         <div class="remark-summary-amount-box">
                             <span class="remark-summary-amount">${item.amount.toFixed(2)}</span>
                             <span class="remark-summary-percent">${percent}%</span>

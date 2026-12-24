@@ -5,6 +5,7 @@
  */
 
 import { openDB, dbGet, dbPutKV, dbDeleteKV, dbGetAll, dbPut, dbDelete, dbBatchPut, dbClear, dbClearAndBatchPut, STORES, isIndexedDBAvailable } from './db.js';
+import { parseLocalDate } from './utils.js';
 
 // ==================== 常量 ====================
 
@@ -342,8 +343,8 @@ export function checkStorageHealth() {
  */
 export function getDayOfWeek(dateString) {
     const days = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-    const d = new Date(dateString);
-    if (isNaN(d.getTime())) return "未知";
+    const d = parseLocalDate(dateString);
+    if (!d) return "未知";
     return days[d.getDay()];
 }
 

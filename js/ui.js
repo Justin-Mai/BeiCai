@@ -2,11 +2,7 @@ import { createKeypadController } from './keypad.js';
 import { showAlert, showConfirm, showPrompt } from './dialog.js';
 import { getCategories, addCustomCategory, deleteCustomCategory, CATEGORY_ICONS } from './categories.js';
 import { openMonthPicker, openDatePicker } from './date-picker.js';
-
-function escapeHtml(str) {
-    if (!str) return '';
-    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+import { escapeHtml } from './utils.js';
 
 let currentIconName = "restaurant-outline";
 let currentAmount = "0";
@@ -22,9 +18,9 @@ let deleteCallback = null;
 function renderGrid(grid, categories, isActiveFirst) {
     if (!grid) return;
     const catsHtml = categories.map((cat, index) => `
-        <div class="category-item ${isActiveFirst && index === 0 ? 'active' : ''}" data-name="${cat.name}" data-icon="${cat.icon}" ${cat.id && cat.id.startsWith('custom_') ? `data-custom-id="${cat.id}"` : ''}>
-            <div class="cat-icon"><ion-icon name="${cat.icon}"></ion-icon></div>
-            <span>${cat.name}</span>
+        <div class="category-item ${isActiveFirst && index === 0 ? 'active' : ''}" data-name="${escapeHtml(cat.name)}" data-icon="${escapeHtml(cat.icon)}" ${cat.id && cat.id.startsWith('custom_') ? `data-custom-id="${escapeHtml(cat.id)}"` : ''}>
+            <div class="cat-icon"><ion-icon name="${escapeHtml(cat.icon)}"></ion-icon></div>
+            <span>${escapeHtml(cat.name)}</span>
         </div>
     `).join('');
 

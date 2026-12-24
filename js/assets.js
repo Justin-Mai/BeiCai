@@ -1,11 +1,7 @@
 import { loadAccounts, getAssetsSummary, loadTransactions, saveAccount, deleteAccount, saveTransaction } from './store.js';
 import { showAlert, showConfirm, showPrompt } from './dialog.js';
 import { openMonthPicker } from './date-picker.js';
-
-function escapeHtml(str) {
-    if (!str) return '';
-    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+import { escapeHtml } from './utils.js';
 
 /**
  * 资产类型预设配置（黑白配色，使用品牌图标）

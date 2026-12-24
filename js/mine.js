@@ -14,6 +14,7 @@ import { showAlert, showConfirm } from './dialog.js';
 import { initAvatarCrop } from './avatar-crop.js';
 import { getCategories } from './categories.js';
 import { ASSET_PRESETS, ASSET_TYPE_ICONS } from './assets.js';
+import { escapeHtml, getLocalDateCompact } from './utils.js';
 
 const EXPORT_ASSET_TYPE_LABELS = {
     'cash': '资金账户',
@@ -209,9 +210,9 @@ function buildAdjustmentExportRows() {
         }));
 }
 
-/** 生成文件名日期后缀 */
+/** 生成文件名日期后缀（本地时区 YYYYMMDD） */
 function getDateStr() {
-    return new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    return getLocalDateCompact();
 }
 
 /** 通过 Blob 下载文件（Web 端） */
@@ -358,7 +359,7 @@ async function exportAsCsv(scope = 'current') {
         });
         csvLines.push(line.join(','));
     });
-    const bom = '﻿';
+    const bom = '\uFEFF';
     const csvContent = bom + csvLines.join('\n');
     const fileName = `beicai_backup_${getDateStr()}.csv`;
 
@@ -1216,22 +1217,22 @@ function renderLedgerList() {
         const canDelete = ledgers.length > 1;
 
         return `
-            <div class="ledger-list-item ${isActive ? 'active' : ''}" data-book-id="${ledger.id}">
+            <div class="ledger-list-item ${isActive ? 'active' : ''}" data-book-id="${escapeHtml(ledger.id)}">
                 <div class="ledger-icon">
-                    <ion-icon name="${ledger.icon || 'book-outline'}"></ion-icon>
+                    <ion-icon name="${escapeHtml(ledger.icon || 'book-outline')}"></ion-icon>
                 </div>
                 <div class="ledger-info">
-                    <div class="ledger-name">${ledger.name}</div>
+                    <div class="ledger-name">${escapeHtml(ledger.name)}</div>
                     <div class="ledger-stats">${stats.txCount} 条记录</div>
                 </div>
                 ${isActive ? '<div class="ledger-badge">当前</div>' : ''}
                 ${isDefault ? '<div class="ledger-badge" style="background:#666;">默认</div>' : ''}
                 <div class="ledger-actions">
-                    <button class="ledger-action-btn" data-action="edit" data-book-id="${ledger.id}" title="编辑">
+                    <button class="ledger-action-btn" data-action="edit" data-book-id="${escapeHtml(ledger.id)}" title="编辑">
                         <ion-icon name="create-outline"></ion-icon>
                     </button>
                     ${canDelete ? `
-                        <button class="ledger-action-btn" data-action="delete" data-book-id="${ledger.id}" title="删除">
+                        <button class="ledger-action-btn" data-action="delete" data-book-id="${escapeHtml(ledger.id)}" title="删除">
                             <ion-icon name="trash-outline"></ion-icon>
                         </button>
                     ` : ''}
@@ -1535,9 +1536,9 @@ async function handleDeleteLedger(bookId) {
         // 获取其他账本作为迁移目标
         const ledgers = loadLedgers().filter(l => l.id !== bookId);
         targetList.innerHTML = ledgers.map(l => `
-            <div class="migrate-target-item" data-book-id="${l.id}">
-                <ion-icon name="${l.icon || 'book-outline'}"></ion-icon>
-                <span>${l.name}</span>
+            <div class="migrate-target-item" data-book-id="${escapeHtml(l.id)}">
+                <ion-icon name="${escapeHtml(l.icon || 'book-outline')}"></ion-icon>
+                <span>${escapeHtml(l.name)}</span>
             </div>
         `).join('');
 

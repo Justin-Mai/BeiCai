@@ -1,6 +1,11 @@
 /**
  * 自定义弹窗模块 - 替代原生 alert/confirm/prompt
  */
+import { escapeHtml } from './utils.js';
+
+function formatMessage(message) {
+    return escapeHtml(message).replace(/\n/g, '<br>');
+}
 
 function ensureDialogContainer() {
     let container = document.getElementById('customDialogContainer');
@@ -21,8 +26,8 @@ export function showAlert(message, title = '提示') {
         container.innerHTML = `
             <div class="dialog-overlay active" id="alertOverlay">
                 <div class="dialog-box">
-                    <div class="dialog-title">${title}</div>
-                    <div class="dialog-message">${message}</div>
+                    <div class="dialog-title">${escapeHtml(title)}</div>
+                    <div class="dialog-message">${formatMessage(message)}</div>
                     <div class="dialog-actions">
                         <button class="dialog-btn dialog-btn-primary" id="alertOkBtn">确定</button>
                     </div>
@@ -45,8 +50,8 @@ export function showConfirm(message, title = '确认') {
         container.innerHTML = `
             <div class="dialog-overlay active" id="confirmOverlay">
                 <div class="dialog-box">
-                    <div class="dialog-title">${title}</div>
-                    <div class="dialog-message">${message}</div>
+                    <div class="dialog-title">${escapeHtml(title)}</div>
+                    <div class="dialog-message">${formatMessage(message)}</div>
                     <div class="dialog-actions">
                         <button class="dialog-btn dialog-btn-cancel" id="confirmCancelBtn">取消</button>
                         <button class="dialog-btn dialog-btn-primary" id="confirmOkBtn">确定</button>
@@ -74,10 +79,10 @@ export function showPrompt(message, defaultValue = '', title = '输入') {
         container.innerHTML = `
             <div class="dialog-overlay active" id="promptOverlay">
                 <div class="dialog-box">
-                    <div class="dialog-title">${title}</div>
-                    <div class="dialog-message">${message}</div>
+                    <div class="dialog-title">${escapeHtml(title)}</div>
+                    <div class="dialog-message">${formatMessage(message)}</div>
                     <div class="dialog-input-wrap">
-                        <input type="text" class="dialog-input" id="promptInput" value="${defaultValue}">
+                        <input type="text" class="dialog-input" id="promptInput">
                     </div>
                     <div class="dialog-actions">
                         <button class="dialog-btn dialog-btn-cancel" id="promptCancelBtn">取消</button>
@@ -87,6 +92,7 @@ export function showPrompt(message, defaultValue = '', title = '输入') {
             </div>
         `;
         const input = document.getElementById('promptInput');
+        input.value = defaultValue == null ? '' : String(defaultValue);
         input.focus();
         input.select();
         document.getElementById('promptCancelBtn').onclick = () => {
