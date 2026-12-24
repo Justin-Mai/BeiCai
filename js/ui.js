@@ -2,11 +2,14 @@ import { createKeypadController } from './keypad.js';
 import { showAlert, showConfirm, showPrompt } from './dialog.js';
 import { getCategories, addCustomCategory, deleteCustomCategory, CATEGORY_ICONS } from './categories.js';
 import { openMonthPicker, openDatePicker } from './date-picker.js';
-import { escapeHtml } from './utils.js';
+import { escapeHtml, renderIconHtml } from './utils.js';
+import { loadAccounts } from './store.js';
+import { getDisplayAssetIcon } from './assets.js';
 
 let currentIconName = "restaurant-outline";
 let currentType = "expense";
 let currentCategory = "餐饮";
+let currentAccountId = null;
 let editingId = null;
 let editingTx = null;
 let keypadDateValue = ''; // 记账键盘选择的完整日期 YYYY-MM-DD
@@ -111,6 +114,10 @@ export function renderTransactions(groupedData) {
         return;
     }
 
+    const accounts = loadAccounts();
+    const accNameMap = {};
+    accounts.forEach(a => { accNameMap[a.id] = a.name; });
+
     groupedData.forEach(dayGroup => {
         const headerHtml = `
             <div class="day-header">
@@ -122,19 +129,23 @@ export function renderTransactions(groupedData) {
             </div>
         `;
 
-        const transactionsHtml = dayGroup.transactions.map(t => `
+        const transactionsHtml = dayGroup.transactions.map(t => {
+            const accName = (t.accountId && accNameMap[t.accountId]) || t.accountName || '';
+            const accTagHtml = accName ? `<span class="t-account-tag">${escapeHtml(accName)}</span>` : '';
+            return `
             <div class="transaction-item" data-id="${t.id}">
                 <div class="t-icon-wrap">
-                    <ion-icon name="${t.icon}"></ion-icon>
+                    <ion-icon name="${escapeHtml(t.icon)}"></ion-icon>
                 </div>
                 <div class="t-details">
-                    <div class="t-title">${escapeHtml(t.title)} ${t.note ? `<span style="font-size:12px;color:#999;font-weight:normal;"> - ${escapeHtml(t.note)}</span>` : ''}</div>
+                    <div class="t-title">${escapeHtml(t.title)} ${accTagHtml}${t.note ? `<span style="font-size:12px;color:#999;font-weight:normal;"> - ${escapeHtml(t.note)}</span>` : ''}</div>
                 </div>
                 <div class="t-amount ${t.type}">
                     ${t.type === 'expense' ? '-' : '+'}${parseFloat(t.amount || 0).toFixed(2)}
                 </div>
             </div>
-        `).join('');
+            `;
+        }).join('');
 
         const groupDiv = document.createElement('div');
         groupDiv.className = 'day-group';
@@ -393,6 +404,98 @@ function updateAmountDisplay() {
     if (amountDisplay) amountDisplay.textContent = keypadController.getDisplayAmount();
 }
 
+function updateAccountPillUI() {
+    const iconEl = document.getElementById('keypadAccountIcon');
+    const nameEl = document.getElementById('keypadAccountDisplay');
+    if (!iconEl || !nameEl) return;
+
+    const accounts = loadAccounts();
+    const acc = currentAccountId ? accounts.find(a => a.id === currentAccountId) : null;
+    if (acc) {
+        iconEl.innerHTML = renderIconHtml(getDisplayAssetIcon(acc));
+        nameEl.textContent = acc.name;
+    } else {
+        iconEl.innerHTML = '<ion-icon name="wallet-outline"></ion-icon>';
+        nameEl.textContent = '不选账户';
+    }
+}
+
+/**
+ * 打开资产账户选择器弹窗
+ * @param {string|null} selectedId
+ * @param {Function} onSelect - 参数为选中的账户对象或 null
+ * @param {{ allowNone?: boolean, title?: string, excludeId?: string|null }} [options]
+ */
+export function openAccountPicker(selectedId, onSelect, options = {}) {
+    const { allowNone = true, title = '选择账户', excludeId = null } = options;
+    let container = document.getElementById('customDialogContainer');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'customDialogContainer';
+        document.body.appendChild(container);
+    }
+
+    const accounts = loadAccounts().filter(a => !excludeId || a.id !== excludeId);
+    const noneHtml = allowNone ? `
+        <div class="account-picker-item ${!selectedId ? 'active' : ''}" data-acc-id="">
+            <div class="account-picker-icon"><ion-icon name="close-circle-outline"></ion-icon></div>
+            <div class="account-picker-info">
+                <div class="account-picker-name">不选账户</div>
+                <div class="account-picker-balance">不关联资产余额变动</div>
+            </div>
+            ${!selectedId ? '<ion-icon name="checkmark-outline" class="account-picker-check"></ion-icon>' : ''}
+        </div>
+    ` : '';
+
+    const listHtml = accounts.map(acc => {
+        const isActive = acc.id === selectedId;
+        const cur = acc.currency && acc.currency !== 'CNY' ? ` ${escapeHtml(acc.currency)}` : '';
+        return `
+            <div class="account-picker-item ${isActive ? 'active' : ''}" data-acc-id="${escapeHtml(acc.id)}">
+                <div class="account-picker-icon">${renderIconHtml(getDisplayAssetIcon(acc))}</div>
+                <div class="account-picker-info">
+                    <div class="account-picker-name">${escapeHtml(acc.name)}</div>
+                    <div class="account-picker-balance">余额：${(acc.balance || 0).toFixed(2)}${cur}</div>
+                </div>
+                ${isActive ? '<ion-icon name="checkmark-outline" class="account-picker-check"></ion-icon>' : ''}
+            </div>
+        `;
+    }).join('');
+
+    const emptyHint = accounts.length === 0
+        ? '<div style="text-align:center; padding: 18px 0; font-size: 13px; color: #999;">暂无资产账户，请先到「资产」页添加</div>'
+        : '';
+
+    container.innerHTML = `
+        <div class="dialog-overlay active">
+            <div class="dialog-box" style="max-width: 340px; max-height: 70vh; display: flex; flex-direction: column;">
+                <div class="dialog-title">${escapeHtml(title)}</div>
+                <div class="account-picker-list">
+                    ${noneHtml}
+                    ${listHtml}
+                    ${emptyHint}
+                </div>
+                <div class="dialog-actions" style="margin-top: 14px;">
+                    <button class="dialog-btn dialog-btn-cancel" id="accountPickerCancelBtn">取消</button>
+                </div>
+            </div>
+        </div>
+    `;
+
+    container.querySelectorAll('.account-picker-item').forEach(item => {
+        item.onclick = () => {
+            const id = item.getAttribute('data-acc-id');
+            const selected = id ? (accounts.find(a => a.id === id) || null) : null;
+            container.innerHTML = '';
+            if (onSelect) onSelect(selected);
+        };
+    });
+
+    document.getElementById('accountPickerCancelBtn').onclick = () => {
+        container.innerHTML = '';
+    };
+}
+
 function closeModal() {
     const modal = document.getElementById('addModal');
     const stepCategory = document.getElementById('stepCategory');
@@ -408,8 +511,10 @@ function closeModal() {
         keypadController.reset();
         editingId = null;
         editingTx = null;
+        currentAccountId = null;
         if(noteInput) noteInput.value = '';
         updateAmountDisplay();
+        updateAccountPillUI();
     }, 300);
 }
 
@@ -521,6 +626,18 @@ export function initModal(onSave, onDelete) {
         });
     }
 
+    // Account selector binding
+    const keypadAccountSelector = document.getElementById('keypadAccountSelector');
+    if (keypadAccountSelector) {
+        keypadAccountSelector.addEventListener('click', (e) => {
+            e.preventDefault();
+            openAccountPicker(currentAccountId, (selected) => {
+                currentAccountId = selected ? selected.id : null;
+                updateAccountPillUI();
+            }, { allowNone: true, title: '选择关联账户' });
+        });
+    }
+
     // Keypad binding
     const numKeys = document.querySelectorAll('.num-key');
     numKeys.forEach(key => {
@@ -571,6 +688,7 @@ export function initModal(onSave, onDelete) {
 
         const txId = editingId || Date.now();
         const baseTx = editingTx ? { ...editingTx } : {};
+        const matchedAcc = currentAccountId ? loadAccounts().find(a => a.id === currentAccountId) : null;
         const newTx = {
             ...baseTx,
             id: txId,
@@ -579,7 +697,9 @@ export function initModal(onSave, onDelete) {
             icon: currentIconName,
             amount: amountStr,
             date: dateVal,
-            note: noteInput ? noteInput.value : ''
+            note: noteInput ? noteInput.value : '',
+            accountId: currentAccountId || null,
+            accountName: matchedAcc ? matchedAcc.name : ''
         };
 
         if (saveCallback) saveCallback(newTx);
@@ -601,6 +721,8 @@ export function initModal(onSave, onDelete) {
             if(noteInput) noteInput.value = '';
             editingId = null;
             editingTx = null;
+            currentAccountId = null;
+            updateAccountPillUI();
         }
     };
 
@@ -640,7 +762,9 @@ export function initModal(onSave, onDelete) {
 export function openModalForNew(prefill) {
     editingId = null;
     editingTx = null;
+    currentAccountId = (prefill && prefill.accountId) ? prefill.accountId : null;
     keypadController.reset();
+    updateAccountPillUI();
 
     const typeBtns = document.querySelectorAll('.type-btn');
     const expenseGrid = document.getElementById('expenseCategories');
@@ -749,11 +873,13 @@ export function openModalForNew(prefill) {
 export function openModalForEdit(tx) {
     editingId = tx.id;
     editingTx = tx;
+    currentAccountId = tx.accountId || null;
     keypadDateValue = tx.date;
     keypadController.setAmount(tx.amount.toString());
     currentType = tx.type;
     currentCategory = tx.title;
     currentIconName = tx.icon;
+    updateAccountPillUI();
 
     const typeBtns = document.querySelectorAll('.type-btn');
     const stepCategory = document.getElementById('stepCategory');

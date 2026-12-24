@@ -444,30 +444,103 @@ export function loadAllTransactions(filterBookId = null, includeAdjustments = fa
 }
 
 /**
- * 保存（新增/更新）一条交易
+ * 对金额四舍五入保留两位小数，消除浮点误差
  */
-export function saveTransaction(tx) {
+function roundMoney(val) {
+    return Math.round((Number(val) || 0) * 100) / 100;
+}
+
+/**
+ * 将单笔交易对资产余额的影响应用（direction=1）或回滚（direction=-1）
+ * 余额调整记录（isAdjustment）由资产页直接维护余额，此处跳过避免重复变动
+ * @returns {Array<Promise<void>>} 账户持久化 Promise 列表
+ */
+function applyTransactionBalanceDelta(tx, direction) {
+    if (!tx || tx.isAdjustment || (direction !== 1 && direction !== -1)) {
+        return [];
+    }
+    const writes = [];
+    const amount = parseFloat(tx.amount) || 0;
+
+    if (tx.type === 'transfer') {
+        const toAmount = tx.toAmount !== undefined && tx.toAmount !== null && tx.toAmount !== ''
+            ? (parseFloat(tx.toAmount) || 0)
+            : amount;
+        if (tx.fromAccountId && amount > 0) {
+            const fromAcc = accounts.find(a => a.id === tx.fromAccountId);
+            if (fromAcc) {
+                fromAcc.balance = roundMoney((fromAcc.balance || 0) - direction * amount);
+                writes.push(persistToDB(STORES.ACCOUNTS, fromAcc));
+            }
+        }
+        if (tx.toAccountId && toAmount > 0) {
+            const toAcc = accounts.find(a => a.id === tx.toAccountId);
+            if (toAcc) {
+                toAcc.balance = roundMoney((toAcc.balance || 0) + direction * toAmount);
+                writes.push(persistToDB(STORES.ACCOUNTS, toAcc));
+            }
+        }
+        return writes;
+    }
+
+    if (!tx.accountId || amount === 0) return [];
+    const acc = accounts.find(a => a.id === tx.accountId);
+    if (!acc) return [];
+
+    if (tx.type === 'income') {
+        acc.balance = roundMoney((acc.balance || 0) + direction * amount);
+        writes.push(persistToDB(STORES.ACCOUNTS, acc));
+    } else if (tx.type === 'expense') {
+        acc.balance = roundMoney((acc.balance || 0) - direction * amount);
+        writes.push(persistToDB(STORES.ACCOUNTS, acc));
+    }
+    return writes;
+}
+
+/**
+ * 保存（新增/更新）一条交易，默认自动同步关联资产账户余额
+ * @param {Object} tx
+ * @param {{ syncBalance?: boolean }} [options]
+ */
+export function saveTransaction(tx, { syncBalance = true } = {}) {
     // 自动为新交易添加 bookId（如果没有）
     if (!tx.bookId) {
         tx.bookId = getActiveBookId() || 'book_default';
     }
 
     const existingIndex = flatTransactions.findIndex(t => t.id === tx.id);
+    const oldTx = existingIndex !== -1 ? flatTransactions[existingIndex] : null;
     if (existingIndex !== -1) {
         flatTransactions[existingIndex] = tx;
     } else {
         flatTransactions.push(tx);
     }
     sortTransactions();
-    return persistToDB(STORES.TRANSACTIONS, tx);
+
+    const writes = [persistToDB(STORES.TRANSACTIONS, tx)];
+    if (syncBalance && !tx.isAdjustment) {
+        if (oldTx && !oldTx.isAdjustment) {
+            writes.push(...applyTransactionBalanceDelta(oldTx, -1));
+        }
+        writes.push(...applyTransactionBalanceDelta(tx, 1));
+    }
+    return Promise.all(writes);
 }
 
 /**
- * 删除一条交易
+ * 删除一条交易，默认自动回滚关联资产账户余额
+ * @param {number|string} id
+ * @param {{ syncBalance?: boolean }} [options]
  */
-export function deleteTransaction(id) {
+export function deleteTransaction(id, { syncBalance = true } = {}) {
+    const oldTx = flatTransactions.find(t => t.id === id);
     flatTransactions = flatTransactions.filter(t => t.id !== id);
-    return persistDeleteDB(STORES.TRANSACTIONS, id);
+
+    const writes = [persistDeleteDB(STORES.TRANSACTIONS, id)];
+    if (oldTx && syncBalance && !oldTx.isAdjustment) {
+        writes.push(...applyTransactionBalanceDelta(oldTx, -1));
+    }
+    return Promise.all(writes);
 }
 
 /**
@@ -522,6 +595,16 @@ function persistDeleteDB(storeName, key) {
  */
 export function loadAccounts() {
     return [...accounts];
+}
+
+/**
+ * 根据 ID 查找账户
+ * @param {string} id
+ * @returns {Object|null}
+ */
+export function getAccountById(id) {
+    if (!id) return null;
+    return accounts.find(a => a.id === id) || null;
 }
 
 /**

@@ -100,3 +100,37 @@ test('checkStorageHealth 不包含全量序列化且统计正确', async () => {
     assert.equal(health.warning, null);
     assert.equal('estimatedBytes' in health, false);
 });
+
+test('支出/收入关联资产账户自动联动余额（新增、编辑改金额/改账户、负债、删除回滚）', async () => {
+    await resetStore();
+    store.saveAccount({ id: 'acc_cmb', name: '招商银行', type: 'bank', balance: 1000, currency: 'CNY', icon: 'picture/icons/cmb.svg' });
+    store.saveAccount({ id: 'acc_alipay', name: '支付宝', type: 'virtual', balance: 500, currency: 'CNY', icon: 'picture/icons/alipay.svg' });
+    store.saveAccount({ id: 'acc_credit', name: '信用卡', type: 'credit', balance: -200, currency: 'CNY', icon: 'card-outline' });
+
+    // 1. 新增支出扣减
+    await store.saveTransaction({ id: 100, bookId: 'book_default', type: 'expense', title: '餐饮', icon: 'restaurant-outline', amount: '120.50', date: '2026-12-24', accountId: 'acc_cmb' });
+    assert.equal(store.getAccountById('acc_cmb').balance, 879.5);
+
+    // 2. 编辑修改金额（自动回滚旧120.50再扣150.00）
+    await store.saveTransaction({ id: 100, bookId: 'book_default', type: 'expense', title: '餐饮', icon: 'restaurant-outline', amount: '150.00', date: '2026-12-24', accountId: 'acc_cmb' });
+    assert.equal(store.getAccountById('acc_cmb').balance, 850);
+
+    // 3. 编辑切换账户（招行回滚+150，支付宝扣减-150）
+    await store.saveTransaction({ id: 100, bookId: 'book_default', type: 'expense', title: '餐饮', icon: 'restaurant-outline', amount: '150.00', date: '2026-12-24', accountId: 'acc_alipay' });
+    assert.equal(store.getAccountById('acc_cmb').balance, 1000);
+    assert.equal(store.getAccountById('acc_alipay').balance, 350);
+
+    // 4. 收入增加余额
+    await store.saveTransaction({ id: 101, bookId: 'book_default', type: 'income', title: '工资', icon: 'wallet-outline', amount: '3000.00', date: '2026-12-24', accountId: 'acc_cmb' });
+    assert.equal(store.getAccountById('acc_cmb').balance, 4000);
+
+    // 5. 负债账户支出（-200 - 80 = -280）
+    await store.saveTransaction({ id: 102, bookId: 'book_default', type: 'expense', title: '购物', icon: 'cart-outline', amount: '80.00', date: '2026-12-24', accountId: 'acc_credit' });
+    assert.equal(store.getAccountById('acc_credit').balance, -280);
+
+    // 6. 删除交易自动回滚余额
+    await store.deleteTransaction(100);
+    assert.equal(store.getAccountById('acc_alipay').balance, 500);
+    await store.deleteTransaction(102);
+    assert.equal(store.getAccountById('acc_credit').balance, -200);
+});

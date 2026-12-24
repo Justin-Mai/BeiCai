@@ -316,8 +316,11 @@
                                 <ion-icon name="calendar-outline"></ion-icon>
                                 <span id="keypadDateDisplay">今天</span>
                             </div>
-                            <!-- 占位以保持 flex space-between -->
-                            <div></div>
+                            <div class="keypad-account-selector" id="keypadAccountSelector" style="cursor: pointer;">
+                                <span id="keypadAccountIcon" class="account-pill-icon"><ion-icon name="wallet-outline"></ion-icon></span>
+                                <span id="keypadAccountDisplay">不选账户</span>
+                                <ion-icon name="chevron-down-outline" style="font-size: 12px; color: var(--text-secondary);"></ion-icon>
+                            </div>
                         </div>
 
                         <div class="keypad-grid" style="grid-auto-rows: 46px;">
